@@ -1,0 +1,6 @@
+{
+  "BudgetName": "$BUDGET_NAME",
+  "BudgetLimit": { "Amount": "$BUDGET_AMOUNT", "Unit": "USD" },
+  "TimeUnit": "MONTHLY",
+  "BudgetType": "COST"
+}
