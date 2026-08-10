@@ -21,7 +21,7 @@ if [[ -z "${AWS_PROFILE:-}" ]]; then unset AWS_PROFILE; fi
 
 export BUDGET_NAME="${BUDGET_NAME:-aiops-monthly}"
 export BUDGET_AMOUNT="${BUDGET_AMOUNT:-20}"
-export AWS_REGION="${AWS_REGION:-us-east-1}"  # budgets only answers on the us-east-1 endpoint
+export AWS_REGION=us-east-1  # budgets only answers on this endpoint, whatever .env says
 export AWS_PAGER=""
 
 ACCT="${ACCT:-$(aws sts get-caller-identity --query Account --output text)}"
