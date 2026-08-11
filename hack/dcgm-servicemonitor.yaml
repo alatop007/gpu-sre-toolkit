@@ -1,0 +1,16 @@
+# kube-prometheus-stack only selects ServiceMonitors carrying its release label,
+# so without release: kps this is inert and Prometheus never scrapes the GPUs
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: dcgm-exporter
+  namespace: gpu-operator
+  labels:
+    release: kps
+spec:
+  selector:
+    matchLabels:
+      app: nvidia-dcgm-exporter
+  endpoints:
+    - port: gpu-metrics
+      interval: 15s

@@ -22,6 +22,8 @@ _Diagram is a placeholder replace as the cluster takes shape._
 
 ```bash
 make lab-up          # kind + fake-gpu-operator + kube-prometheus-stack (free)
+make lab-test        # smoke test: a pod requesting nvidia.com/gpu actually schedules
+make lab-down        # delete the kind cluster
 make set-quota       # request G-instance vCPUs (do this first, approval takes days)
 make set-budget      # apply the AWS Budget + alerts
 make up              # provision cluster + GPU node lifecycle (paid)
@@ -29,7 +31,7 @@ make down            # tear down workloads
 make destroy-check   # verify nothing billable is left running
 ```
 
-Nothing is implemented yet this is Week 0 scaffolding. See `docs/runbooks/` as they're written.
+The kind lab is real and documented in [docs/lab.md](docs/lab.md). `up` / `down` / `destroy-check` are still stubs. See `docs/runbooks/` as they're written.
 
 ## Benchmarks
 
