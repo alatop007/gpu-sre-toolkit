@@ -26,12 +26,13 @@ make lab-test        # smoke test: a pod requesting nvidia.com/gpu actually sche
 make lab-down        # delete the kind cluster
 make set-quota       # request G-instance vCPUs (do this first, approval takes days)
 make set-budget      # apply the AWS Budget + alerts
-make up              # provision cluster + GPU node lifecycle (paid)
-make down            # tear down workloads
+make plan            # terraform plan, free, read it before spending
+make up              # apply the saved plan (paid)
+make down            # terraform destroy
 make destroy-check   # verify nothing billable is left running
 ```
 
-The kind lab is real and documented in [docs/lab.md](docs/lab.md). `up` / `down` / `destroy-check` are still stubs. See `docs/runbooks/` as they're written.
+The kind lab is documented in [docs/lab.md](docs/lab.md), the paid path in [docs/cloud.md](docs/cloud.md). See `docs/runbooks/` as they're written.
 
 ## Benchmarks
 
@@ -45,7 +46,7 @@ _ADRs land here as they're made._
 
 ## Cost notes
 
-Free-first. `make lab-up` is the daily driver and bills nothing dashboards, alerts, and Helm charts get built against fake DCGM metrics on kind. `make up` is the only path that touches paid cloud, and it runs as a batched 2–4 hr session, never overnight: EKS control plane $0.10/hr + one `g4dn.xlarge` spot (~$0.16/hr, the Makefile default) ≈ **$0.50–1 per session**. GPU Day #2 needs A10G and bf16, so that one runs `make up GPU_INSTANCE_TYPE=g5.xlarge` (~$0.30–0.45/hr spot) ≈ **$2–3**. NodePool GPU limits stay capped; `make destroy-check` runs before closing the laptop.
+Free-first. `make lab-up` is the daily driver and bills nothing dashboards, alerts, and Helm charts get built against fake DCGM metrics on kind. `make up` is the only path that touches paid cloud, and it runs as a batched 2–4 hr session, never overnight: EKS control plane $0.10/hr + NAT $0.045/hr + one t3.large spot ~$0.025/hr ≈ **$0.53 for a 3 hr session**. That cluster is CPU only. GPU capacity arrives through Karpenter in Week 2, which is also when `GPU_INSTANCE_TYPE` starts being read (g4dn.xlarge default, g5.xlarge for GPU Day #2's A10G and bf16 work). `make destroy-check` runs before closing the laptop. Full breakdown in [docs/cloud.md](docs/cloud.md).
 
 Two account guardrails, both Week 0, both `.env`-driven:
 

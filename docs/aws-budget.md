@@ -33,6 +33,14 @@ $20 sits well above expected spend: a busy month is one paid session plus pennie
 
 ## Implementation
 
-Idempotent. On an existing budget it calls `update-budget` for the limit, then reconciles notifications one at a time and swallows `DuplicateRecordException`, because `update-budget` ignores notifications entirely. Re-run it whenever the cap or the email changes.
+Idempotent. On an existing budget it calls `update-budget` for the limit, then adds notifications one at a time and swallows `DuplicateRecordException`, because `update-budget` ignores notifications entirely.
+
+Adding is only half of it. `create-notification` never removes anything, so a threshold edited in `notifications.json` would leave the old alert live and firing on a rule no longer in the repo. The script closes that by diffing what AWS holds against the file and deleting the difference:
+
+```
+removed stale notification: {"NotificationType":"ACTUAL",...,"Threshold":80.0,...}
+```
+
+The comparison is on the four fields that identify a notification — type, operator, threshold, threshold type — with `NotificationState` stripped, since AWS returns it and the file does not. Re-run whenever the cap, the thresholds or the email change.
 
 Requires `aws`, `jq`, `envsubst`. `.env` is gitignored; only `.env.sample` is committed.

@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# no -e: every check runs even when an earlier one fails
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ENV_FILE="${ENV_FILE:-$HERE/../.env}"
+if [[ -f "$ENV_FILE" ]]; then
+  set -a; . "$ENV_FILE"; set +a
+fi
+if [[ -z "${AWS_PROFILE:-}" ]]; then unset AWS_PROFILE; fi
+
+REGION="${LAB_REGION:-${AWS_REGION:-us-east-1}}"
+export AWS_PAGER=""
+fail=0
+
+# Deliberately account-wide, not filtered to Project=gpu-sre-toolkit. Karpenter
+# nodes, orphaned ELBs and PVC-created EBS volumes are born without this repo's
+# tags, and those are exactly the leaks worth catching. The cost is noise if the
+# account holds unrelated resources, so failures print IDs — one glance tells you
+# whether a survivor is yours.
+q() {
+  # a failed call and a clean region both return nothing; __ERR__ keeps them apart
+  local out
+  if ! out="$("$@" 2>/dev/null)"; then echo __ERR__; return; fi
+  echo "$out"
+}
+
+check() {
+  local label="$1" ids="$2"
+
+  if [[ "$ids" == __ERR__ ]]; then
+    printf '? %-16s lookup failed\n' "$label"
+    fail=1
+    return
+  fi
+
+  # shellcheck disable=SC2086
+  set -- $ids
+  if [ "$#" -gt 0 ]; then
+    printf '✗ %-16s %s remaining\n' "$label" "$#"
+    printf '    %s\n' "$@"
+    fail=1
+  else
+    printf '✓ %-16s clean\n' "$label"
+  fi
+}
+
+echo "region $REGION"
+
+check "EKS clusters" "$(q aws eks list-clusters --region "$REGION" \
+  --query 'clusters' --output text)"
+
+check "EC2 instances" "$(q aws ec2 describe-instances --region "$REGION" \
+  --filters Name=instance-state-name,Values=pending,running,stopping,stopped \
+  --query 'Reservations[].Instances[].InstanceId' --output text)"
+
+check "NAT gateways" "$(q aws ec2 describe-nat-gateways --region "$REGION" \
+  --filter Name=state,Values=pending,available \
+  --query 'NatGateways[].NatGatewayId' --output text)"
+
+check "Load balancers" "$(q aws elbv2 describe-load-balancers --region "$REGION" \
+  --query 'LoadBalancers[].LoadBalancerName' --output text)"
+
+check "EBS volumes" "$(q aws ec2 describe-volumes --region "$REGION" \
+  --query 'Volumes[].VolumeId' --output text)"
+
+check "Elastic IPs" "$(q aws ec2 describe-addresses --region "$REGION" \
+  --query 'Addresses[].AllocationId' --output text)"
+
+if [ "$fail" -ne 0 ]; then
+  echo
+  echo "something is still billable. terraform destroy, then re-run."
+  echo "not from this repo? confirm before deleting:"
+  echo "  aws ec2 describe-tags --region $REGION --filters Name=resource-id,Values=<id>"
+fi
+
+exit $fail

@@ -26,9 +26,14 @@ export AWS_PAGER=""
 QUOTA_CODES=(L-DB2E81BA L-3819A6DF)
 
 for code in "${QUOTA_CODES[@]}"; do
-  IFS=$'\t' read -r current name < <(aws service-quotas get-service-quota \
+  # a failed call yields no output, and read then exits non-zero under set -e
+  # having printed nothing at all, the one failure mode worse than a traceback
+  if ! IFS=$'\t' read -r current name < <(aws service-quotas get-service-quota \
     --service-code ec2 --quota-code "$code" --region "$LAB_REGION" \
-    --query 'Quota.[Value,QuotaName]' --output text)
+    --query 'Quota.[Value,QuotaName]' --output text); then
+    echo "could not read quota $code in $LAB_REGION — check credentials and region" >&2
+    exit 1
+  fi
 
   if awk -v a="$current" -v b="$GPU_VCPUS" 'BEGIN{exit !(a+0 >= b+0)}'; then
     printf 'ok         %s = %s vCPU\n' "$name" "$current"

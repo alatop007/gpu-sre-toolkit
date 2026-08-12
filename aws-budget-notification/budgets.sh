@@ -54,6 +54,22 @@ else
   echo "created $BUDGET_NAME (\$$BUDGET_AMOUNT/mo, alerts → $EMAIL)"
 fi
 
+# create-notification only ever adds, so drop anything notifications.json no
+# longer asks for. Without this, lowering a threshold leaves the old alert live
+# and the budget quietly fires on rules that are no longer in the repo.
+desired="$(jq -c '[.[].Notification | {NotificationType, ComparisonOperator, Threshold, ThresholdType}]' "$TMP/notifications.json")"
+aws budgets describe-notifications-for-budget \
+  --account-id "$ACCT" --budget-name "$BUDGET_NAME" \
+  --query 'Notifications' --output json \
+| jq -c '.[] | {NotificationType, ComparisonOperator, Threshold, ThresholdType}' \
+| while read -r have; do
+    if ! jq -e --argjson h "$have" 'any(.[]; . == $h)' >/dev/null <<<"$desired"; then
+      aws budgets delete-notification --account-id "$ACCT" --budget-name "$BUDGET_NAME" \
+        --notification "$have"
+      echo "removed stale notification: $have"
+    fi
+  done
+
 aws budgets describe-budget --account-id "$ACCT" --budget-name "$BUDGET_NAME" \
   --query 'Budget.{Budget:BudgetName,Limit:BudgetLimit.Amount,Actual:CalculatedSpend.ActualSpend.Amount,Forecast:CalculatedSpend.ForecastedSpend.Amount}' \
   --output table

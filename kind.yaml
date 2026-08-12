@@ -2,7 +2,21 @@ kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 name: aiops-lab
 nodes:
+  # a NodePort is only reachable from the host if kind publishes it. Without
+  # these, grafana.service.type=NodePort is inert and port-forward is the only
+  # way in. Grafana 30300 -> localhost:3000, Prometheus 30090 -> localhost:9090.
+  # listenAddress pins them to loopback; kind defaults to 0.0.0.0, which puts
+  # Grafana's default admin login on every interface the laptop is attached to.
   - role: control-plane
+    extraPortMappings:
+      - containerPort: 30300
+        hostPort: 3000
+        listenAddress: "127.0.0.1"
+        protocol: TCP
+      - containerPort: 30090
+        hostPort: 9090
+        listenAddress: "127.0.0.1"
+        protocol: TCP
   # the label is what fake-gpu-operator adopts; unlabeled nodes advertise no nvidia.com/gpu
   - role: worker
     kubeadmConfigPatches:

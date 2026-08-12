@@ -1,0 +1,11 @@
+# The chart defaults to a Tesla-K80 with 11441 MiB, which is not a card this
+# roadmap ever touches. Simulating the T4 makes each worker match Kaggle's free
+# 2xT4 box and the g4dn.xlarge that GPU Day #1 provisions, so node selectors and
+# dashboard queries keyed on nvidia.com/gpu.product survive the move to real
+# hardware unchanged. 15360 MiB is what nvidia-smi reports for a 16 GB T4.
+topology:
+  nodePools:
+    default:
+      gpuCount: 2
+      gpuMemory: 15360
+      gpuProduct: Tesla-T4

@@ -12,6 +12,8 @@ Three Docker containers, four fake GPUs, a real Prometheus. This is the daily dr
 
 `lab-up` is re-runnable. It skips cluster creation when `aiops-lab` already exists, and both Helm releases are `upgrade -i`, so a second run reconciles rather than failing. `helm repo add` needs `--force-update` for the same reason: without it the second run dies on "repository already exists".
 
+Both charts are pinned — `FGO_VERSION` and `KPS_VERSION` at the top of the Makefile. This doc asserts specifics that a chart bump can quietly invalidate: the service port is named `gpu-metrics`, Prometheus selects on `release: kps`, the fake exporter emits exactly three metrics. Unpinned, `lab-up` reconciles into a different lab every time upstream cuts a release, and the failure surfaces as a dashboard that silently stopped having data.
+
 Expect 3 to 5 minutes cold, most of it pulling images.
 
 ## kind.yaml, the cluster
@@ -33,7 +35,9 @@ kind runs each node as a Docker container, so the cluster is visible from outsid
 docker ps --filter name=aiops-lab
 ```
 
-Only the API server port is published to the host (`127.0.0.1:<random>->6443/tcp`). There are no `extraPortMappings`, which matters for Grafana below.
+Besides the API server (`127.0.0.1:<random>->6443/tcp`), the control-plane node publishes two `extraPortMappings`: container `30300` → host `3000` for Grafana and `30090` → `9090` for Prometheus. A NodePort is otherwise invisible from the host, so without these the `grafana.service.type=NodePort` that `lab-up` sets would be inert config and port-forward the only way in.
+
+`extraPortMappings` are read at create time only. Change them and the cluster has to be rebuilt: `make lab-down && make lab-up`.
 
 ## fake-gpu-operator, the GPUs
 
@@ -50,12 +54,14 @@ Installs into the `gpu-operator` namespace:
 The point of the labels is fidelity. Each worker ends up with:
 
 ```
-nvidia.com/gpu.count=2   nvidia.com/gpu.product=Tesla-K80
-nvidia.com/gpu.memory=11441   nvidia.com/gpu.present=true
+nvidia.com/gpu.count=2   nvidia.com/gpu.product=Tesla-T4
+nvidia.com/gpu.memory=15360   nvidia.com/gpu.present=true
 nvidia.com/mig.strategy=mixed   run.ai/fake.gpu=true
 ```
 
 Node selectors and dashboard queries keyed on `nvidia.com/gpu.product` therefore run unchanged against real hardware on GPU Day. That is the whole reason to prefer this over hand-faking a resource.
+
+The card is not the chart default. `hack/fgo-values.yaml` overrides the topology from the shipped Tesla-K80 / 11441 MiB to a T4 at 15360 MiB, which is the card Kaggle hands out free and the one a `g4dn.xlarge` carries on GPU Day #1. Two per worker matches a Kaggle box exactly. Left at the default, every `gpu.product` selector and every VRAM sum rehearsed here would be tuned against a card the roadmap never touches, and the claim in the paragraph above would be false.
 
 ```bash
 kubectl get pods -n gpu-operator -o wide
@@ -76,8 +82,7 @@ It lives in `gpu-operator` next to the exporter. Prometheus's `serviceMonitorNam
 Confirm the scrape rather than assuming it:
 
 ```bash
-kubectl port-forward -n monitoring svc/kps-kube-prometheus-stack-prometheus 9090:9090
-# then: http://localhost:9090/targets, or
+# http://localhost:9090/targets, or
 curl -s 'http://localhost:9090/api/v1/query?query=DCGM_FI_DEV_GPU_UTIL' | jq '.data.result | length'
 ```
 
@@ -113,15 +118,18 @@ The pod is `restartPolicy: Never` and sleeps 30s, so `lab-test` deletes before i
 kubectl run dcgm -n gpu-operator --rm -i --restart=Never --image=busybox:1.37 \
   --command -- wget -qO- http://nvidia-dcgm-exporter:9400/metrics
 
-# Prometheus
-kubectl port-forward -n monitoring svc/kps-kube-prometheus-stack-prometheus 9090:9090
-
-# Grafana at http://localhost:3000, user admin
-kubectl port-forward -n monitoring svc/kps-grafana 3000:80
+# Grafana admin password
 kubectl get secret -n monitoring kps-grafana -o jsonpath='{.data.admin-password}' | base64 -d; echo
 ```
 
-`lab-up` sets `grafana.service.type=NodePort`, but kind publishes no NodePort range to the host, so that node port is unreachable from the browser. Port-forward is the working path. To make the NodePort real instead, add `extraPortMappings` to `kind.yaml` and recreate the cluster.
+Prometheus is at <http://localhost:9090> and Grafana at <http://localhost:3000> (user `admin`), straight from the browser — no port-forward. Both are NodePort services pinned to fixed ports, `30090` and `30300`, published to the host by `kind.yaml`. Pinning matters: left to allocate, Kubernetes picks a random port from the 30000–32767 range and the mapping stops lining up on the next `helm upgrade`.
+
+Port-forward still works if a host port is already taken:
+
+```bash
+kubectl port-forward -n monitoring svc/kps-kube-prometheus-stack-prometheus 9090:9090
+kubectl port-forward -n monitoring svc/kps-grafana 3000:80
+```
 
 ## Teardown
 
