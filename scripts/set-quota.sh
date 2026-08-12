@@ -9,7 +9,7 @@ command -v aws >/dev/null || { echo "missing dependency: aws" >&2; exit 1; }
 if [[ -f "$ENV_FILE" ]]; then
   set -a; . "$ENV_FILE"; set +a
 else
-  echo "no $ENV_FILE — copy .env.sample and fill it in" >&2; exit 1
+  echo "no $ENV_FILE: copy .env.sample and fill it in" >&2; exit 1
 fi
 
 # an empty AWS_PROFILE breaks credential resolution outright
@@ -31,7 +31,7 @@ for code in "${QUOTA_CODES[@]}"; do
   if ! IFS=$'\t' read -r current name < <(aws service-quotas get-service-quota \
     --service-code ec2 --quota-code "$code" --region "$LAB_REGION" \
     --query 'Quota.[Value,QuotaName]' --output text); then
-    echo "could not read quota $code in $LAB_REGION — check credentials and region" >&2
+    echo "could not read quota $code in $LAB_REGION: check credentials and region" >&2
     exit 1
   fi
 

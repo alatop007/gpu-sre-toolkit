@@ -1,0 +1,91 @@
+# $0 tests. mock_provider means no AWS credentials and no API calls; command =
+# plan means nothing is ever created. Run them as often as you like:
+#
+#   make tf-test
+#
+# These assert the cost posture, not that AWS works. Every one encodes a mistake
+# that would show up on a bill rather than as an error.
+
+mock_provider "aws" {
+  # the module tree reads these at plan time. left to the generator they come
+  # back as random strings, and the AWS provider rejects them as malformed ARNs
+  # and non-JSON policies before any assertion gets a chance to run.
+  mock_data "aws_availability_zones" {
+    defaults = {
+      names = ["us-east-1a", "us-east-1b", "us-east-1c", "us-east-1d"]
+    }
+  }
+
+  mock_data "aws_caller_identity" {
+    defaults = {
+      account_id = "123456789012"
+      arn        = "arn:aws:iam::123456789012:user/test"
+      id         = "123456789012"
+    }
+  }
+
+  mock_data "aws_iam_session_context" {
+    defaults = {
+      issuer_arn = "arn:aws:iam::123456789012:role/test"
+    }
+  }
+
+  mock_data "aws_iam_policy_document" {
+    defaults = {
+      json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}"
+    }
+  }
+
+  mock_data "aws_partition" {
+    defaults = {
+      partition   = "aws"
+      dns_suffix  = "amazonaws.com"
+      id          = "aws"
+      credentials = "aws"
+    }
+  }
+}
+
+variables {
+  name        = "aiops-lab-test"
+  region      = "us-east-1"
+  k8s_version = "1.34"
+}
+
+run "control_plane_is_on_standard_support" {
+  command = plan
+
+  # extended support bills $0.60/hr against $0.10/hr for an identical cluster.
+  # extend this list only after checking: aws eks describe-cluster-versions
+  assert {
+    condition     = contains(["1.34", "1.35", "1.36"], var.k8s_version)
+    error_message = "k8s_version ${var.k8s_version} is not on the known standard-support list. Check 'aws eks describe-cluster-versions' before pinning: extended support is 6x the control plane cost"
+  }
+}
+
+run "one_nat_gateway_not_one_per_az" {
+  command = plan
+
+  # $0.045/hr each, billed whether or not a pod exists. one per AZ doubles the
+  # standing cost of a lab that never needs the availability.
+  assert {
+    condition     = length(module.vpc.natgw_ids) == 1
+    error_message = "expected exactly 1 NAT gateway, got ${length(module.vpc.natgw_ids)}; check single_nat_gateway"
+  }
+
+  assert {
+    condition     = length(module.vpc.private_subnets) == 2
+    error_message = "expected 2 private subnets, got ${length(module.vpc.private_subnets)}"
+  }
+}
+
+run "karpenter_can_discover_the_network" {
+  command = plan
+
+  # Week 2 installs Karpenter without editing this config, which only works if
+  # it can find the subnets by tag. Silent failure mode: pods stay Pending.
+  assert {
+    condition     = module.vpc.private_subnet_objects[0].tags["karpenter.sh/discovery"] == var.name
+    error_message = "private subnets are missing karpenter.sh/discovery=${var.name}; Week 2's NodePool will not find them"
+  }
+}

@@ -26,13 +26,32 @@ make lab-test        # smoke test: a pod requesting nvidia.com/gpu actually sche
 make lab-down        # delete the kind cluster
 make set-quota       # request G-instance vCPUs (do this first, approval takes days)
 make set-budget      # apply the AWS Budget + alerts
+make test            # lint + terraform cost guardrails. free, offline, no AWS account
 make plan            # terraform plan, free, read it before spending
 make up              # apply the saved plan (paid)
 make down            # terraform destroy
 make destroy-check   # verify nothing billable is left running
 ```
 
-The kind lab is documented in [docs/lab.md](docs/lab.md), the paid path in [docs/cloud.md](docs/cloud.md). See `docs/runbooks/` as they're written.
+## Layout
+
+Split by what it costs to run, so the tree answers "what's free?" without opening a file:
+
+```
+lab/              $0.  kind.yaml, fgo-values.yaml, manifests/ (the daily driver)
+terraform/        💰   VPC + EKS. the only thing here that bills
+scripts/               destroy-check.sh, set-budget.sh, set-quota.sh
+aws/                   budget.json, budget-notifications.json (API payload templates)
+docs/                  guides, runbooks/, blog/
+```
+
+Each script is named after the `make` target that calls it. Everything under `lab/` is free to run and free to break, which is the point.
+
+Three guides. [docs/lab.md](docs/lab.md) is the $0 kind lab. [docs/cloud.md](docs/cloud.md) is everything AWS: account setup, the Terraform component by component, what bills, and teardown. [docs/testing.md](docs/testing.md) is the free test suite.
+
+When something breaks, start from the symptom: [docs/runbooks/](docs/runbooks/) covers a lab that won't start, a GPU pod stuck `Pending`, missing DCGM metrics, AWS auth and quota failures, and a `destroy-check` that won't go green. Each is symptoms → probable causes → diagnostics → fix → prevention.
+
+Write-up of how the lab was built and what it cost: [Week 0: a GPU-on-Kubernetes lab that bills $0](docs/blog/week-0-a-gpu-lab-that-bills-nothing.md).
 
 ## Benchmarks
 
@@ -48,7 +67,7 @@ _ADRs land here as they're made._
 
 Free-first. `make lab-up` is the daily driver and bills nothing dashboards, alerts, and Helm charts get built against fake DCGM metrics on kind. `make up` is the only path that touches paid cloud, and it runs as a batched 2–4 hr session, never overnight: EKS control plane $0.10/hr + NAT $0.045/hr + one t3.large spot ~$0.025/hr ≈ **$0.53 for a 3 hr session**. That cluster is CPU only. GPU capacity arrives through Karpenter in Week 2, which is also when `GPU_INSTANCE_TYPE` starts being read (g4dn.xlarge default, g5.xlarge for GPU Day #2's A10G and bf16 work). `make destroy-check` runs before closing the laptop. Full breakdown in [docs/cloud.md](docs/cloud.md).
 
-Two account guardrails, both Week 0, both `.env`-driven:
+Two account guardrails, both Week 0, both `.env`-driven, both written up in [docs/cloud.md](docs/cloud.md):
 
-- [AWS budget](docs/aws-budget.md): $20/mo cap with email alerts at 25/50/100%, so a node that survives `make down` arrives as an email instead of an invoice.
-- [GPU quota](docs/gpu-quota.md): new accounts sit at 0 G-family vCPUs. Approval takes days and blocks Week 1, so run `make set-quota` before anything else.
+- `make set-budget`: $20/mo cap with email alerts at 25/50/100%, so a node that survives `make down` arrives as an email instead of an invoice.
+- `make set-quota`: new accounts sit at 0 G-family vCPUs. Approval takes days and blocks Week 1, so run this before anything else.

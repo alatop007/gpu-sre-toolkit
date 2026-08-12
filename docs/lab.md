@@ -12,11 +12,11 @@ Three Docker containers, four fake GPUs, a real Prometheus. This is the daily dr
 
 `lab-up` is re-runnable. It skips cluster creation when `aiops-lab` already exists, and both Helm releases are `upgrade -i`, so a second run reconciles rather than failing. `helm repo add` needs `--force-update` for the same reason: without it the second run dies on "repository already exists".
 
-Both charts are pinned — `FGO_VERSION` and `KPS_VERSION` at the top of the Makefile. This doc asserts specifics that a chart bump can quietly invalidate: the service port is named `gpu-metrics`, Prometheus selects on `release: kps`, the fake exporter emits exactly three metrics. Unpinned, `lab-up` reconciles into a different lab every time upstream cuts a release, and the failure surfaces as a dashboard that silently stopped having data.
+Both charts are pinned via `FGO_VERSION` and `KPS_VERSION` at the top of the Makefile. This doc asserts specifics that a chart bump can quietly invalidate: the service port is named `gpu-metrics`, Prometheus selects on `release: kps`, the fake exporter emits exactly three metrics. Unpinned, `lab-up` reconciles into a different lab every time upstream cuts a release, and the failure surfaces as a dashboard that silently stopped having data.
 
 Expect 3 to 5 minutes cold, most of it pulling images.
 
-## kind.yaml, the cluster
+## lab/kind.yaml, the cluster
 
 One control plane, two workers. Both workers carry `run.ai/simulated-gpu-node-pool=default`, which is the label fake-gpu-operator adopts. An unlabeled node advertises no `nvidia.com/gpu` and stays CPU-only, which is why the control plane prints `<none>`:
 
@@ -61,7 +61,7 @@ nvidia.com/mig.strategy=mixed   run.ai/fake.gpu=true
 
 Node selectors and dashboard queries keyed on `nvidia.com/gpu.product` therefore run unchanged against real hardware on GPU Day. That is the whole reason to prefer this over hand-faking a resource.
 
-The card is not the chart default. `hack/fgo-values.yaml` overrides the topology from the shipped Tesla-K80 / 11441 MiB to a T4 at 15360 MiB, which is the card Kaggle hands out free and the one a `g4dn.xlarge` carries on GPU Day #1. Two per worker matches a Kaggle box exactly. Left at the default, every `gpu.product` selector and every VRAM sum rehearsed here would be tuned against a card the roadmap never touches, and the claim in the paragraph above would be false.
+The card is not the chart default. `lab/fgo-values.yaml` overrides the topology from the shipped Tesla-K80 / 11441 MiB to a T4 at 15360 MiB, which is the card Kaggle hands out free and the one a `g4dn.xlarge` carries on GPU Day #1. Two per worker matches a Kaggle box exactly. Left at the default, every `gpu.product` selector and every VRAM sum rehearsed here would be tuned against a card the roadmap never touches, and the claim in the paragraph above would be false.
 
 ```bash
 kubectl get pods -n gpu-operator -o wide
@@ -122,7 +122,7 @@ kubectl run dcgm -n gpu-operator --rm -i --restart=Never --image=busybox:1.37 \
 kubectl get secret -n monitoring kps-grafana -o jsonpath='{.data.admin-password}' | base64 -d; echo
 ```
 
-Prometheus is at <http://localhost:9090> and Grafana at <http://localhost:3000> (user `admin`), straight from the browser — no port-forward. Both are NodePort services pinned to fixed ports, `30090` and `30300`, published to the host by `kind.yaml`. Pinning matters: left to allocate, Kubernetes picks a random port from the 30000–32767 range and the mapping stops lining up on the next `helm upgrade`.
+Prometheus is at <http://localhost:9090> and Grafana at <http://localhost:3000> (user `admin`), straight from the browser, no port-forward needed. Both are NodePort services pinned to fixed ports, `30090` and `30300`, published to the host by `lab/kind.yaml`. Pinning matters: left to allocate, Kubernetes picks a random port from the 30000–32767 range and the mapping stops lining up on the next `helm upgrade`.
 
 Port-forward still works if a host port is already taken:
 
@@ -137,4 +137,4 @@ kubectl port-forward -n monitoring svc/kps-grafana 3000:80
 make lab-down
 ```
 
-Nothing here bills, so teardown is about laptop RAM, not money. The cloud teardown discipline lives in [aws-budget.md](aws-budget.md).
+Nothing here bills, so teardown is about laptop RAM, not money. The cloud teardown discipline lives in [cloud.md](cloud.md).

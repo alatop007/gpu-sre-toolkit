@@ -1,6 +1,91 @@
 # The paid path
 
-Everything here bills. `make lab-up` is the daily driver ([lab.md](lab.md)); this is the batched 2 to 4 hour GPU Day, rehearsed on kind first and destroyed the same day.
+Everything in this document bills. `make lab-up` is the daily driver and is documented in [lab.md](lab.md); this is the batched 2 to 4 hour GPU Day, rehearsed on kind first and destroyed the same day.
+
+- [Account setup, once](#account-setup-once): budget and GPU quota
+- [Targets](#targets)
+- [The GPU Day sequence](#the-gpu-day-sequence)
+- [What Terraform builds](#what-terraform-builds): component by component
+- [What actually bills](#what-actually-bills)
+- [destroy-check](#destroy-check)
+- [Version pinning](#version-pinning)
+
+---
+
+## Account setup, once
+
+Two scripts, both idempotent, both reading `.env`. Run them in Week 0 and never think about them again. Neither costs anything.
+
+```bash
+cp .env.sample .env    # EMAIL, AWS_PROFILE, AWS_REGION, LAB_REGION
+make set-quota         # do this first, approval takes days
+make set-budget
+```
+
+`.env` carries two regions on purpose. `LAB_REGION` is where nodes launch and what quotas apply to. Budgets is a global service that only answers on us-east-1, so `set-budget` pins itself there whatever `.env` says. Move the lab and you must re-file the quota; requests do not follow you.
+
+### The budget
+
+`make set-budget` applies an AWS Budget so a node that survives `make down` arrives as an email instead of an invoice.
+
+| Key | Default | Notes |
+|---|---|---|
+| `BUDGET_NAME` | `aiops-monthly` | MONTHLY / COST budget |
+| `BUDGET_AMOUNT` | `20` | USD cap for the month |
+| `EMAIL` | | subscribed directly, no SNS topic to confirm |
+| `ACCT` | | blank resolves via `sts get-caller-identity` |
+
+Four alerts, all email:
+
+| Type | Threshold | At the $20 cap |
+|---|---|---|
+| ACTUAL | 25% | $5 |
+| ACTUAL | 50% | $10 |
+| ACTUAL | 100% | $20 |
+| FORECASTED | 50% | $10 projected |
+
+$20 sits well above expected spend: a busy month is one paid session plus pennies of fault injection. The 25% alert is the one that matters, because $5 of actual spend means something is still running.
+
+The script is idempotent. On an existing budget it calls `update-budget` for the limit, then adds notifications one at a time and swallows `DuplicateRecordException`, because `update-budget` ignores notifications entirely.
+
+Adding is only half of it. `create-notification` never removes anything, so a threshold edited in `aws/budget-notifications.json` would leave the old alert live and firing on a rule no longer in the repo. The script closes that by diffing what AWS holds against the file and deleting the difference:
+
+```
+removed stale notification: {"NotificationType":"ACTUAL",...,"Threshold":80.0,...}
+```
+
+Comparison is on the four fields that identify a notification (type, operator, threshold, threshold type) with `NotificationState` stripped, since AWS returns it and the file does not. Re-run whenever the cap, the thresholds or the email change. Requires `aws`, `jq`, `envsubst`.
+
+### The GPU quota
+
+`make set-quota` requests 8 vCPUs on both G-family quotas in `LAB_REGION`. Raising a quota bills nothing, but a new account usually sits at **0 vCPUs** for the G family, and `make up` cannot launch a GPU node until that changes.
+
+| Quota code | Name | Why |
+|---|---|---|
+| `L-DB2E81BA` | Running On-Demand G and VT instances | the NodePool's on-demand fallback path |
+| `L-3819A6DF` | All G and VT Spot Instance Requests | every GPU Day node |
+
+Both are family-wide (g4dn, g5, g6 and VT1 draw from one bucket) and counted in vCPUs, not instances. Spot and on-demand are separate buckets: raise only spot, and when spot capacity dries up in your AZ the fallback path is fiction.
+
+**Why 8.** g4dn.xlarge and g5.xlarge are 4 vCPU each, so 8 buys two concurrent nodes. Two is the floor for scale-from-zero to 2 replicas and for the FIS interruption drill, where one node dies and requests reroute to a survivor. Asking for 8 rather than 4 costs nothing and saves a second multi-day round trip. Do not ask for 64: large asks on GPU families get routed to a human and can be denied.
+
+**Why it blocks Week 1.** At 0 spot quota `RunInstances` fails outright with `MaxSpotInstanceCountExceeded`. Karpenter's version is worse, because there is no CLI error at all: the pod sits `Pending` and the limit surfaces only in the NodeClaim, which reads exactly like a taint or toleration bug. Same symptom, different fix, discovered mid-session with the meter running.
+
+Re-run the script as the status check:
+
+| Line | Meaning |
+|---|---|
+| `requested ... 0.0 → 8` | just filed |
+| `pending ... already requested` | waiting. the left number is the applied quota, still 0.0 |
+| `ok ... = 8.0 vCPU` | approved and live, `make up` can launch |
+
+The left number is the applied value and the only one that decides whether EC2 hands over a node. The history table underneath shows what was asked for, not what is in force. `CASE_CLOSED` there means resolved, not necessarily granted.
+
+It finishes by listing which AZs actually offer each instance type, because an approved quota still will not launch in an AZ that does not carry the card, and Karpenter reports that as a Pending pod rather than an error.
+
+A `DENIED` request is deliberately not in the skip filter, so the next run files a fresh one. Denials usually need justification added to the case, so check Support Center before re-running into a second denial.
+
+---
 
 ## Targets
 
@@ -14,16 +99,135 @@ Everything here bills. `make lab-up` is the daily driver ([lab.md](lab.md)); thi
 `up` refuses to run without a saved plan:
 
 ```
-no terraform/tf.plan — run make plan and read it first
+no terraform/tf.plan: run make plan and read it first
 ```
 
 The saved plan is the approval. `terraform apply tf.plan` does not prompt, so applying a plan you never read is the failure mode being designed out. It is deleted after a successful apply so a stale plan can never be replayed against changed state.
 
-## What terraform builds
+## The GPU Day sequence
 
-Four files in `terraform/`: `versions.tf` (provider pins), `variables.tf`, `main.tf` (VPC + EKS), `outputs.tf`.
+```bash
+make plan                                   # free, read it
+time make up                                # 💰 start a timer
+aws eks update-kubeconfig --region us-east-1 --name aiops-lab
+kubectl get nodes
+# ... the rehearsed work, nothing improvised ...
+make down                                   # ✂️
+make destroy-check                          # the falsifiable part
+```
 
-58 resources. Exactly four of them bill:
+`terraform -chdir=terraform output -raw kubeconfig_command` prints the update-kubeconfig line with the name and region already filled in, so nobody has to remember flag order on a paid clock.
+
+---
+
+## What Terraform builds
+
+Four files build one EKS cluster on a VPC of its own. That is 58 AWS resources, of which exactly four bill by the hour.
+
+```
+terraform/
+├── versions.tf     provider and version pins
+├── variables.tf    region, cluster name, kubernetes version
+├── main.tf         the VPC and EKS modules
+├── outputs.tf      cluster name, endpoint, kubeconfig command
+├── tests/          cost guardrails, see testing.md
+└── .terraform.lock.hcl   committed on purpose
+```
+
+### variables.tf: three inputs, one of which is a cost decision
+
+| Variable | Default | Notes |
+|---|---|---|
+| `region` | `us-east-1` | must agree with `LAB_REGION` in `.env`, since that is what the quota was filed against |
+| `name` | `aiops-lab` | cluster name, and the value of the `karpenter.sh/discovery` tag |
+| `k8s_version` | `1.34` | see below |
+
+`k8s_version` is not a taste question. EKS charges **$0.10/cluster/hr on standard support and $0.60 on extended support** for an identical control plane. Versions cross that line on a published date: 1.33 crossed on 2026-07-29, 1.31 back on 2025-11-26. At extended-support rates a 3-hour session costs $1.80 in control plane alone, more than the rest of the stack combined. Check before changing it:
+
+```bash
+aws eks describe-cluster-versions --region us-east-1 \
+  --query 'clusterVersions[].[clusterVersion,versionStatus,endOfStandardSupportDate]' --output table
+```
+
+A `terraform test` run block asserts this, so the mistake cannot land silently.
+
+### The availability-zone lookup
+
+```hcl
+data "aws_availability_zones" "available" {
+  filter { name = "opt-in-status", values = ["opt-in-not-required"] }
+}
+```
+
+The filter excludes opt-in regions like Local Zones, which would otherwise appear and fail. `slice(..., 0, 2)` then takes the first two, giving `us-east-1a` and `us-east-1b`.
+
+Two AZs, not three: EKS requires at least two, and each extra would add a subnet. Note the selection is positional rather than capability-aware. It is correct today, since both chosen AZs offer `g4dn.xlarge` and `g5.xlarge` while GPU-free `us-east-1e` sits at position five, but if that ever shifts a GPU node would fail to launch and Karpenter would report it as a Pending pod rather than an error.
+
+### The VPC module
+
+19 of the 58 resources.
+
+**Private subnets hold the nodes.** Worker nodes and control-plane ENIs live there with no public IP. They reach the internet outbound through the NAT gateway for image pulls, the EKS API and object storage, and nothing reaches them inbound. This is the production shape, and it is why the cluster needs a NAT gateway at all.
+
+**Public subnets hold the NAT gateway and, later, load balancers.** Nearly empty today. They exist because the NAT gateway must sit in one, and because a `Service` of type LoadBalancer in Week 7 will want them.
+
+**`single_nat_gateway = true` is the single most important cost line in the file.** A NAT gateway is $0.045/hr billed whether or not a pod exists, plus data processing. One per AZ is the resilient choice and doubles the standing cost of a lab that never needs the availability. `terraform test` asserts there is exactly one.
+
+The subnet tags are load-bearing:
+
+```hcl
+public_subnet_tags  = { "kubernetes.io/role/elb" = 1 }
+private_subnet_tags = {
+  "kubernetes.io/role/internal-elb" = 1
+  "karpenter.sh/discovery"          = var.name
+}
+```
+
+- `kubernetes.io/role/elb` and `internal-elb` tell the AWS load balancer controller where to place an ELB. Without them a `Service` of type LoadBalancer stays `Pending` with an unhelpful event.
+- `karpenter.sh/discovery` is how Karpenter finds subnets to launch nodes into. Week 2 installs Karpenter without editing this file, which only works because the tag is already here. A `terraform test` run block asserts it.
+
+### The EKS module
+
+39 of the 58 resources. "One EKS cluster" hides a lot:
+
+| What | Count | Purpose |
+|---|---|---|
+| `aws_eks_cluster` | 1 | the control plane. **$0.10/hr** |
+| `aws_eks_node_group` + `aws_launch_template` | 2 | the managed CPU node group |
+| `aws_eks_addon` | 4 | coredns, kube-proxy, vpc-cni, pod-identity-agent |
+| `aws_iam_role` + `_policy` + `_policy_attachment` | 8 | cluster role, node role, and their AWS-managed policies |
+| `aws_iam_openid_connect_provider` | 1 | IRSA: lets a pod assume an IAM role via its service account |
+| `aws_eks_access_entry` + `_access_policy_association` | 2 | your identity as cluster admin |
+| `aws_security_group` + `aws_security_group_rule` | 14 | cluster and node security groups, and the traffic between them |
+| `aws_kms_key` + `aws_kms_alias` | 2 | envelope encryption for Kubernetes secrets at rest |
+| `aws_cloudwatch_log_group` | 1 | control-plane logs |
+| `aws_ec2_tag` | 2 | applies the discovery tag to resources the module did not create |
+| `null_resource`, `time_sleep` | 2 | ordering: wait for the cluster before addons and nodes |
+
+**Access: no more aws-auth.** EKS access used to be an `aws-auth` ConfigMap you could lock yourself out of by editing badly. Module v20 moved to access entries, which are real AWS API objects. `enable_cluster_creator_admin_permissions = true` creates the entry and policy association that make the identity running `terraform apply` a cluster admin. Turn it off and you get a cluster you cannot `kubectl` into. It also means `make up` should be run as the identity you intend to use: the caller at apply time is the one that gets access.
+
+**Addons and `before_compute`.** `vpc-cni` and `eks-pod-identity-agent` carry `before_compute = true`, which installs them before the node group exists. The VPC CNI is what hands pods their IP addresses; if nodes join before it exists, pods land on them and get stuck without networking. coredns and kube-proxy have no such ordering requirement.
+
+**The node group.**
+
+- **AL2023** is the default EKS AMI family from 1.30 onward. Amazon Linux 2 is on the way out.
+- **`t3.large` on SPOT** is roughly $0.025/hr against $0.0832 on-demand. This node runs system pods, not workloads.
+- **`desired_size = 1`, `max_size = 2`** is a fixed floor, not an autoscaling target. From Week 2 Karpenter provisions everything else, and Karpenter's own controller must not run on nodes Karpenter manages or it can evict itself. That is what this group is for.
+- **No GPU here.** This cluster is CPU only. GPU capacity arrives through Karpenter's NodePool in Week 2, which is when `GPU_INSTANCE_TYPE` (default `g4dn.xlarge`) starts being read.
+
+`node_security_group_tags` applies `karpenter.sh/discovery` to the node security group, exactly as the subnets are tagged. Both halves have to carry it or Week 2 stalls.
+
+### What is deliberately absent
+
+- **Karpenter**, the **GPU Operator**, and any **GPU node**. All Week 2, using the tags this file already sets.
+- **A remote state backend.** State is local. For one operator on a cluster that lives three hours, S3 plus DynamoDB is more moving parts than it is worth. Revisit if this ever becomes shared.
+- **Any `Service` of type LoadBalancer.** Nothing here creates one, and nothing should until you are ready to delete it before `make down`. See [runbooks/destroy-check-fails.md](runbooks/destroy-check-fails.md).
+
+---
+
+## What actually bills
+
+Of 58 resources, four:
 
 | Resource | Rate | 3-hr session |
 |---|---|---|
@@ -31,23 +235,11 @@ Four files in `terraform/`: `versions.tf` (provider pins), `variables.tf`, `main
 | `aws_eks_node_group`, 1× t3.large spot | ~$0.025/hr | $0.08 |
 | `aws_nat_gateway` | $0.045/hr | $0.14 |
 | `aws_eip` | $0.005/hr | $0.02 |
+| | | **~$0.53** |
 
-**~$0.53 for the proving apply.** Left running it is $0.175/hr, or $126/month, which burns the $20 cap in under 5 days. The 25% budget alert lands after roughly 28 hours.
+Everything else (subnets, route tables, IAM roles, security groups, the OIDC provider, KMS key, log group) is free to exist.
 
-Two AZs, one NAT gateway for the whole VPC rather than one per AZ. Node group is `min 1 / max 2 / desired 1` on spot, CPU only. Karpenter's controller must not run on nodes Karpenter manages, so this group stays the fixed floor and GPU capacity arrives via Karpenter in Week 2.
-
-The private subnets and the node security group are already tagged `karpenter.sh/discovery = var.name`, so Week 2 installs Karpenter without editing this config.
-
-## Pin the Kubernetes version deliberately
-
-`k8s_version` defaults to **1.34**. Check before changing it:
-
-```bash
-aws eks describe-cluster-versions --region us-east-1 \
-  --query 'clusterVersions[].[clusterVersion,versionStatus,endOfStandardSupportDate]' --output table
-```
-
-Any version past its `endOfStandardSupportDate` bills **extended support at $0.60/hr instead of $0.10/hr**, six times the control plane for an identical cluster. 1.33 crossed that line on 2026-07-29 and 1.31 back in 2025-11-26. At extended-support rates a 3-hour session costs $1.80 in control plane alone, more than the rest of the stack combined.
+Left running, those four come to $0.175/hr, or $126/month, which burns the $20 cap in under 5 days. The 25% budget alert lands after roughly 28 hours.
 
 ## destroy-check
 
@@ -66,7 +258,7 @@ Exit 0 clean, exit 1 dirty. Six checks, because `terraform destroy` is not the s
 
 A failed AWS call and a clean region both return nothing, and treating the two alike would report a credential failure as `clean`. Every query is wrapped so a non-zero exit becomes `__ERR__`, printed as `? lookup failed` and counted as a failure. A guard that fails open is worse than no guard.
 
-**The sweep is account-wide on purpose**, not filtered to `Project = gpu-sre-toolkit`. The resources most worth catching are the ones born without this repo's tags: nodes Karpenter launched, ELBs a Service created, EBS volumes a PVC left behind. Tag-scoping the check would skip exactly those. The cost is noise if the account holds unrelated resources, so a failed check prints the IDs:
+**The sweep is account-wide on purpose**, not filtered to `Project = gpu-sre-toolkit`. The resources most worth catching are the ones born without this repo's tags: nodes Karpenter launched, ELBs a Service created, EBS volumes a PVC left behind. Tag-scoping would skip exactly those. The cost is noise if the account holds unrelated resources, so a failed check prints the IDs:
 
 ```
 ✗ EC2 instances    2 remaining
@@ -74,32 +266,22 @@ A failed AWS call and a clean region both return nothing, and treating the two a
     i-0def456
 ```
 
-One glance says whether a survivor is yours. When it isn't obvious:
+One glance says whether a survivor is yours. When it is not obvious:
 
 ```bash
 aws ec2 describe-tags --region us-east-1 --filters Name=resource-id,Values=<id>
 ```
 
-Region comes from `LAB_REGION`, then `AWS_REGION`, then us-east-1. It reads the same `.env` as the other scripts.
-
-## The GPU Day sequence
-
-```bash
-make plan                                   # free, read it
-time make up                                # 💰 start a timer
-aws eks update-kubeconfig --region us-east-1 --name aiops-lab
-kubectl get nodes
-# ... the rehearsed work, nothing improvised ...
-make down                                   # ✂️
-make destroy-check                          # the falsifiable part
-```
-
-`terraform output kubeconfig_command` prints the update-kubeconfig line with the right name and region already filled in.
+Region comes from `LAB_REGION`, then `AWS_REGION`, then us-east-1, reading the same `.env` as the other scripts.
 
 ## Version pinning
 
-VPC is on `~> 6.0`, EKS on `~> 21.0`, AWS provider on `~> 6.52`. VPC `~> 5.0` validated fine but emitted a deprecation warning from inside the module (`data.aws_region.current.name`) under provider 6.x, unfixable from this config; v6 is the pairing the EKS v21 examples use and `terraform validate` comes back clean.
+VPC on `~> 6.0`, EKS on `~> 21.0`, AWS provider on `~> 6.52`, Terraform `>= 1.5.7` (the floor the EKS module declares).
+
+VPC `~> 5.0` validated fine but emitted a deprecation warning from inside the module (`data.aws_region.current.name`) under provider 6.x, unfixable from this config. v6 is also the pairing the EKS v21 examples use, and `terraform validate` comes back clean on it.
 
 The provider constraint is `~>` rather than `>=` deliberately. `>= 6.52` permits 7.x, and a major provider bump is exactly the kind of thing that turns a rehearsed GPU Day into a debugging session with the meter running.
 
-`.terraform.lock.hcl` is committed. It records the provider versions and their hashes, so `terraform init` resolves identically on another machine instead of quietly picking up whatever is newest that morning. Ignoring it is a common reflex and the wrong one — it is a lock file, not a cache.
+`.terraform.lock.hcl` is committed. It records the provider version *and its hashes*, so `terraform init` resolves identically on another machine instead of quietly picking up whatever is newest that morning. Ignoring it is a common reflex and the wrong one: it is a lock file, not a cache.
+
+Verify any change for free before spending, with `make test` and `make plan`. See [testing.md](testing.md).

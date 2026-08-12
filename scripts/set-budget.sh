@@ -11,7 +11,7 @@ done
 if [[ -f "$ENV_FILE" ]]; then
   set -a; . "$ENV_FILE"; set +a
 else
-  echo "no $ENV_FILE — copy .env.sample and fill it in" >&2; exit 1
+  echo "no $ENV_FILE: copy .env.sample and fill it in" >&2; exit 1
 fi
 
 # an empty AWS_PROFILE breaks credential resolution outright
@@ -28,8 +28,8 @@ ACCT="${ACCT:-$(aws sts get-caller-identity --query Account --output text)}"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-envsubst '$BUDGET_NAME $BUDGET_AMOUNT' < "$HERE/aws-budget.json"    > "$TMP/budget.json"
-envsubst '$EMAIL'                      < "$HERE/notifications.json" > "$TMP/notifications.json"
+envsubst '$BUDGET_NAME $BUDGET_AMOUNT' < "$HERE/../aws/budget.json"               > "$TMP/budget.json"
+envsubst '$EMAIL'                      < "$HERE/../aws/budget-notifications.json" > "$TMP/notifications.json"
 
 if aws budgets describe-budget --account-id "$ACCT" --budget-name "$BUDGET_NAME" >/dev/null 2>&1; then
   aws budgets update-budget --account-id "$ACCT" --new-budget "file://$TMP/budget.json"

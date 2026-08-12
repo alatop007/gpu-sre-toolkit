@@ -1,4 +1,4 @@
-.PHONY: lab-up lab-test lab-down plan up down destroy-check set-budget set-quota
+.PHONY: lab-up lab-test lab-down plan up down destroy-check set-budget set-quota test lint tf-test tflint-init
 
 # GPU Day #2 needs A10G/bf16: consumed by the Karpenter NodePool in Week 2, not by the node group here
 GPU_INSTANCE_TYPE ?= g4dn.xlarge
@@ -12,28 +12,28 @@ KPS_VERSION       ?= 88.2.0
 
 lab-up:
 	@for b in docker kind kubectl helm; do command -v $$b >/dev/null || { echo "missing dependency: $$b" >&2; exit 1; }; done
-	kind get clusters | grep -qx $(KIND_CLUSTER) || kind create cluster --name $(KIND_CLUSTER) --config kind.yaml --wait 120s
+	kind get clusters | grep -qx $(KIND_CLUSTER) || kind create cluster --name $(KIND_CLUSTER) --config lab/kind.yaml --wait 120s
 	helm repo add --force-update fake-gpu-operator https://fake-gpu-operator.storage.googleapis.com
 	helm repo add --force-update prometheus-community https://prometheus-community.github.io/helm-charts
 	helm repo update
 	helm upgrade -i gpu-operator fake-gpu-operator/fake-gpu-operator \
-	  --version $(FGO_VERSION) -f hack/fgo-values.yaml \
+	  --version $(FGO_VERSION) -f lab/fgo-values.yaml \
 	  -n gpu-operator --create-namespace --wait --timeout 10m
 	helm upgrade -i kps prometheus-community/kube-prometheus-stack \
 	  --version $(KPS_VERSION) \
 	  -n monitoring --create-namespace --wait --timeout 10m \
 	  --set grafana.service.type=NodePort --set grafana.service.nodePort=30300 \
 	  --set prometheus.service.type=NodePort --set prometheus.service.nodePort=30090
-	kubectl apply -f hack/dcgm-servicemonitor.yaml
+	kubectl apply -f lab/manifests/dcgm-servicemonitor.yaml
 	kubectl get nodes -o custom-columns=NAME:.metadata.name,GPU:.status.capacity.'nvidia\.com/gpu'
 
 # the exit criterion is not "it installed", it's "a GPU pod schedules"
 lab-test:
-	kubectl delete -f hack/gpu-smoke.yaml --ignore-not-found
-	kubectl apply -f hack/gpu-smoke.yaml
+	kubectl delete -f lab/manifests/gpu-smoke.yaml --ignore-not-found
+	kubectl apply -f lab/manifests/gpu-smoke.yaml
 	kubectl wait --for=condition=Ready pod/gpu-smoke --timeout=90s
 	kubectl logs gpu-smoke
-	kubectl delete -f hack/gpu-smoke.yaml
+	kubectl delete -f lab/manifests/gpu-smoke.yaml
 
 lab-down:
 	kind delete cluster --name $(KIND_CLUSTER)
@@ -45,7 +45,7 @@ plan:
 # applies only a plan you already generated and read; the saved plan is the
 # approval, and it is deleted afterwards so a stale one can never be re-applied
 up:
-	@test -f terraform/tf.plan || { echo "no terraform/tf.plan — run make plan and read it first" >&2; exit 1; }
+	@test -f terraform/tf.plan || { echo "no terraform/tf.plan: run make plan and read it first" >&2; exit 1; }
 	$(TF) apply tf.plan
 	@rm -f terraform/tf.plan
 
@@ -56,7 +56,31 @@ destroy-check:
 	@bash scripts/destroy-check.sh
 
 set-budget:
-	@bash aws-budget-notification/budgets.sh
+	@bash scripts/set-budget.sh
 
 set-quota:
-	@bash aws-service-quotas/quotas.sh
+	@bash scripts/set-quota.sh
+
+# everything below is free and offline: no AWS credentials, no cluster, nothing created
+test: lint tf-test
+
+lint:
+	@for f in scripts/*.sh; do bash -n "$$f" || exit 1; done; echo "shell syntax  ok"
+	@command -v shellcheck >/dev/null && shellcheck -S warning scripts/*.sh && echo "shellcheck    ok" \
+	  || echo "shellcheck    not installed, skipped"
+	@python3 -c "import yaml,glob; [list(yaml.safe_load_all(open(f))) for f in glob.glob('lab/**/*.yaml',recursive=True)]" \
+	  && echo "yaml          ok"
+	@terraform fmt -check -recursive >/dev/null && echo "terraform fmt ok"
+	@$(TF) validate -no-color >/dev/null && echo "terraform     valid"
+	@command -v tflint >/dev/null \
+	  && { tflint --chdir=terraform --config=$(CURDIR)/.tflint.hcl && echo "tflint        ok"; } \
+	  || echo "tflint        not installed, skipped"
+
+# downloads the aws ruleset; needed once after install and after a version bump
+tflint-init:
+	@tflint --init --config=$(CURDIR)/.tflint.hcl
+
+# mock_provider + command=plan: asserts the cost guardrails without an AWS account
+tf-test:
+	@$(TF) init -input=false -backend=false >/dev/null
+	@$(TF) test

@@ -16,7 +16,7 @@ fail=0
 # Deliberately account-wide, not filtered to Project=gpu-sre-toolkit. Karpenter
 # nodes, orphaned ELBs and PVC-created EBS volumes are born without this repo's
 # tags, and those are exactly the leaks worth catching. The cost is noise if the
-# account holds unrelated resources, so failures print IDs — one glance tells you
+# account holds unrelated resources, so failures print IDs. One glance tells you
 # whether a survivor is yours.
 q() {
   # a failed call and a clean region both return nothing; __ERR__ keeps them apart
