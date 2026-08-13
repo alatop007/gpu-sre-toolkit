@@ -134,6 +134,59 @@ terraform/
 └── .terraform.lock.hcl   committed on purpose
 ```
 
+### What it looks like once it is running
+
+```mermaid
+flowchart LR
+    laptop["your laptop<br>kubectl"]
+    internet(("internet"))
+    cp["EKS control plane<br>API server + etcd<br>AWS-managed, 3 AZs<br><b>$0.10/hr</b>"]
+
+    subgraph vpc["VPC 10.0.0.0/16"]
+        subgraph public["public subnets 10.0.101.0/24 + 10.0.102.0/24"]
+            igw["Internet Gateway<br>$0"]
+            nat["NAT Gateway + EIP<br><b>$0.050/hr</b>"]
+        end
+        subgraph private["private subnets 10.0.1.0/24 + 10.0.2.0/24<br>tagged karpenter.sh/discovery"]
+            eni["control plane ENIs"]
+            node["managed node group<br>1x t3.large SPOT<br>no public IP<br><b>$0.025/hr</b>"]
+        end
+    end
+
+    laptop -->|"HTTPS 443, public endpoint"| cp
+    cp --- eni
+    eni -->|"kubelet 10250"| node
+    node -->|"register, watch, 443"| eni
+    node -->|"outbound only"| nat
+    nat --> igw
+    igw --> internet
+```
+
+The node has no public IP and nothing can reach it from the internet. It reaches out through the NAT gateway to pull images and talk to anything outside the VPC. The control plane reaches *in* through ENIs that EKS places in the same private subnets, which is why `subnet_ids` matters and why the cluster and the nodes have to share a network.
+
+### The order it gets built in
+
+Dependencies, not preference. This is also why an apply takes 12 to 16 minutes and where it spends them.
+
+```mermaid
+flowchart TB
+    az["data: availability_zones<br>slice(names, 0, 2)"] --> vpc["VPC + Internet Gateway"]
+    vpc --> subnets["4 subnets<br>2 private, 2 public"]
+    subnets --> nat["NAT Gateway + EIP"]
+    nat --> rt["2 route tables<br>4 associations"]
+    subnets --> iam["IAM roles<br>cluster + node"]
+    iam --> kms["KMS key + alias<br>CloudWatch log group"]
+    kms --> cluster["<b>aws_eks_cluster</b><br>~9 min of the apply"]
+    rt --> cluster
+    cluster --> wait["time_sleep<br>let the API settle"]
+    wait --> oidc["OIDC provider<br>access entry + policy"]
+    wait --> pre["addons marked before_compute<br>vpc-cni, pod-identity-agent"]
+    pre --> ng["launch template<br><b>node group</b>, ~3 min"]
+    ng --> post["addons: coredns, kube-proxy"]
+```
+
+`vpc-cni` carries `before_compute = true` because it is what assigns pods their IP addresses. A node that joins before the CNI exists gets pods that schedule and then sit without networking. `coredns` is a Deployment and needs a node to land on, so it can only come after.
+
 ### variables.tf: three inputs, one of which is a cost decision
 
 | Variable | Default | Notes |

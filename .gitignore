@@ -5,3 +5,7 @@
 .env
 tf.plan
 *.tfplan
+.terraform.*
+# but not the lock file: it pins provider versions and hashes, and is committed
+# on purpose. .terraform.* above would otherwise swallow it.
+!.terraform.lock.hcl

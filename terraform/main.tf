@@ -23,7 +23,8 @@ module "vpc" {
   private_subnets = ["10.0.1.0/24", "10.0.2.0/24"]
   public_subnets  = ["10.0.101.0/24", "10.0.102.0/24"]
 
-  # one NAT for the VPC, not one per AZ. $0.045/hr each, and this is the
+  # one NAT for the VPC, not one per AZ. $0.045/hr each, billed whether or not
+  # a pod exists, and the resource most likely to outlive a sloppy teardown.
   enable_nat_gateway = true
   single_nat_gateway = true
 
