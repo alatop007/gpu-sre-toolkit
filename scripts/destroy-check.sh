@@ -5,7 +5,12 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${ENV_FILE:-$HERE/../.env}"
 if [[ -f "$ENV_FILE" ]]; then
-  set -a; . "$ENV_FILE"; set +a
+  # set -a exports every key the file defines. ENV_FILE is a runtime path and
+  # .env is gitignored, so there is no file to follow at lint time.
+  set -a
+  # shellcheck source=/dev/null
+  . "$ENV_FILE"
+  set +a
 fi
 if [[ -z "${AWS_PROFILE:-}" ]]; then unset AWS_PROFILE; fi
 

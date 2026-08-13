@@ -1,4 +1,4 @@
-.PHONY: lab-up lab-test lab-down plan up down destroy-check set-budget set-quota test lint tf-test tflint-init
+.PHONY: lab-up lab-test lab-down plan up down destroy-check set-budget set-quota test lint tf-init tf-test tflint-init
 
 # GPU Day #2 needs A10G/bf16: consumed by the Karpenter NodePool in Week 2, not by the node group here
 GPU_INSTANCE_TYPE ?= g4dn.xlarge
@@ -64,23 +64,31 @@ set-quota:
 # everything below is free and offline: no AWS credentials, no cluster, nothing created
 test: lint tf-test
 
-lint:
+# validate and test both need the modules on disk, and .terraform/ is gitignored,
+# so a fresh clone (CI, every time) has nothing until this runs
+tf-init:
+	@$(TF) init -input=false -backend=false >/dev/null
+
+# each optional tool is an if/else, never `cmd && ok || skipped`: that form
+# prints "not installed" when the tool ran and *failed*, turning a real lint
+# error into a passing build
+lint: tf-init
 	@for f in scripts/*.sh; do bash -n "$$f" || exit 1; done; echo "shell syntax  ok"
-	@command -v shellcheck >/dev/null && shellcheck -S warning scripts/*.sh && echo "shellcheck    ok" \
-	  || echo "shellcheck    not installed, skipped"
+	@if command -v shellcheck >/dev/null; then \
+	  shellcheck -S warning scripts/*.sh && echo "shellcheck    ok"; \
+	else echo "shellcheck    not installed, skipped"; fi
 	@python3 -c "import yaml,glob; [list(yaml.safe_load_all(open(f))) for f in glob.glob('lab/**/*.yaml',recursive=True)]" \
 	  && echo "yaml          ok"
 	@terraform fmt -check -recursive >/dev/null && echo "terraform fmt ok"
 	@$(TF) validate -no-color >/dev/null && echo "terraform     valid"
-	@command -v tflint >/dev/null \
-	  && { tflint --chdir=terraform --config=$(CURDIR)/.tflint.hcl && echo "tflint        ok"; } \
-	  || echo "tflint        not installed, skipped"
+	@if command -v tflint >/dev/null; then \
+	  tflint --chdir=terraform --config=$(CURDIR)/.tflint.hcl && echo "tflint        ok"; \
+	else echo "tflint        not installed, skipped"; fi
 
 # downloads the aws ruleset; needed once after install and after a version bump
 tflint-init:
 	@tflint --init --config=$(CURDIR)/.tflint.hcl
 
 # mock_provider + command=plan: asserts the cost guardrails without an AWS account
-tf-test:
-	@$(TF) init -input=false -backend=false >/dev/null
+tf-test: tf-init
 	@$(TF) test

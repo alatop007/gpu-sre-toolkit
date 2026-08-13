@@ -9,7 +9,12 @@ for bin in aws jq envsubst; do
 done
 
 if [[ -f "$ENV_FILE" ]]; then
-  set -a; . "$ENV_FILE"; set +a
+  # set -a exports every key the file defines. ENV_FILE is a runtime path and
+  # .env is gitignored, so there is no file to follow at lint time.
+  set -a
+  # shellcheck source=/dev/null
+  . "$ENV_FILE"
+  set +a
 else
   echo "no $ENV_FILE: copy .env.sample and fill it in" >&2; exit 1
 fi
