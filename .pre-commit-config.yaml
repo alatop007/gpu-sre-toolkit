@@ -1,0 +1,65 @@
+# Hooks are deliberately thin. `make lint` is the one definition of what
+# "clean" means, and CI runs the same target, so a hook that re-declared
+# terraform fmt / validate / tflint would be a second source of truth free to
+# drift from the first. The hooks below either call make or check something
+# make cannot see.
+minimum_pre_commit_version: "3.2.0"
+
+# `pre-commit install` wires up both without a second flag
+default_install_hook_types: [pre-commit, pre-push]
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-merge-conflict
+      - id: check-added-large-files
+      - id: check-yaml
+        args: [--allow-multiple-documents]
+      - id: detect-private-key
+      # scans staged content for access key ids. --allow-missing-credentials
+      # stops it erroring on machines with no ~/.aws/credentials, such as CI
+      - id: detect-aws-credentials
+        args: [--allow-missing-credentials]
+
+  - repo: local
+    hooks:
+      # .env holds the AWS account id and the alert email. It is gitignored, so
+      # reaching this hook means someone used `git add -f`, which is exactly the
+      # case the ignore rule cannot defend against.
+      - id: no-env-file
+        name: refuse to commit .env
+        entry: .env carries the AWS account id and alert email, and is gitignored on purpose. Commit .env.sample instead.
+        language: fail
+        files: ^\.env$
+
+      # pygrep compiles the pattern as BYTES, so \u escapes are a hard error. These
+      # are the UTF-8 bytes of an em dash, single-quoted so YAML passes them through
+      # untouched. Spelling it out would make this file the hook's first victim.
+      - id: no-em-dash
+        name: no em dash
+        entry: '\xe2\x80\x94'
+        language: pygrep
+        types: [text]
+
+      # only fires when something make lint actually inspects has changed, so a
+      # docs-only commit does not pay for a terraform init
+      - id: make-lint
+        name: make lint
+        entry: make lint
+        language: system
+        pass_filenames: false
+        files: \.(tf|hcl|sh|ya?ml)$|^Makefile$
+
+      # 10 seconds: too slow to pay per commit, too important to leave to CI
+      # alone. always_run because the guardrails assert what the whole config
+      # costs, which a diff touching no .tf file can still change.
+      - id: make-tf-test
+        name: make tf-test (cost guardrails)
+        entry: make tf-test
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]

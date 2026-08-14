@@ -1,4 +1,4 @@
-.PHONY: lab-up lab-test lab-down plan up down destroy-check set-budget set-quota test lint tf-init tf-test tflint-init
+.PHONY: lab-up lab-test lab-down plan up down destroy-check set-budget set-quota test lint tf-init tf-test tflint-init hooks
 
 # GPU Day #2 needs A10G/bf16: consumed by the Karpenter NodePool in Week 2, not by the node group here
 GPU_INSTANCE_TYPE ?= g4dn.xlarge
@@ -88,6 +88,15 @@ lint: tf-init
 # downloads the aws ruleset; needed once after install and after a version bump
 tflint-init:
 	@tflint --init --config=$(CURDIR)/.tflint.hcl
+
+# one-time, per clone. .git/hooks/ is not tracked, so a fresh clone has none.
+# this one fails loudly rather than skipping: you asked for the hooks, and
+# silently not installing them is how you find out at review time.
+hooks:
+	@command -v pre-commit >/dev/null || { \
+	  echo "pre-commit not installed. uv tool install pre-commit (or pipx install pre-commit)" >&2; exit 1; }
+	@pre-commit install --install-hooks
+	@echo "hooks         pre-commit + pre-push installed"
 
 # mock_provider + command=plan: asserts the cost guardrails without an AWS account
 tf-test: tf-init
