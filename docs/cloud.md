@@ -294,6 +294,20 @@ Everything else (subnets, route tables, IAM roles, security groups, the OIDC pro
 
 Left running, those four come to $0.175/hr, or $126/month, which burns the $20 cap in under 5 days. The 25% budget alert lands after roughly 28 hours.
 
+### Measured, not projected
+
+The Week 0 proving run applied all 58 resources, confirmed the control plane ACTIVE on 1.34 and the node `Ready`, then destroyed. The cluster existed for roughly 40 minutes and Cost Explorer charged **$0.11**, which is $0.175/hr held for about two thirds of an hour. The rate table above is correct.
+
+Budget the wall clock as carefully as the dollars, because most of that 40 minutes was spent watching Terraform rather than using the cluster:
+
+| Step | Roughly |
+|---|---|
+| `make up` | ~14 min, of which ~9 is `aws_eks_cluster` alone |
+| usable time on the cluster | whatever you planned for |
+| `make down` | ~10 min |
+
+A "3-hour session" is therefore about 2.5 hours of cluster. Timings vary with region and AWS's mood on the day; the control plane is the long pole every time.
+
 ## destroy-check
 
 ```bash

@@ -111,9 +111,13 @@ The cloud side, priced for a 3-hour session in us-east-1:
 
 Left running, that's $0.175/hr, or $126/month, which burns a $20 cap in under five days.
 
-Whole-roadmap projection: **$7–9**, against a $20 hard cap. One paid box in Week 1, three batched GPU Days, and pennies of fault-injection. Everything else runs on kind, Kaggle's free 30 GPU-hrs/week, and Modal credits.
+Then I ran it, which is the only way to find out whether a rate table is a plan or a guess. One full cycle: `make plan`, `make up`, confirm the control plane ACTIVE on 1.34 and the node `Ready`, `make down`, `make destroy-check`. 58 resources up, 58 down, six checks green, nothing left in state.
 
-*Honest caveat: as I write this the Terraform has been written, validated and planned, but never applied. The $0.53 is derived from published rates, not from a bill I've received. I'll update this once the proving apply is done.*
+**Cost Explorer charged $0.11.** The cluster existed for about 40 minutes, which at $0.175/hr is exactly what the table says it should be. That's the useful outcome: not that it was cheap, but that the estimate and the bill agree, so from here I can price a session before running it instead of after.
+
+The number I hadn't estimated was time. `make up` is roughly 14 minutes and about 9 of those are the EKS control plane on its own, doing nothing I can watch or hurry. `make down` is another 10. So of a 40-minute session, over half was spent staring at Terraform. A "3-hour GPU Day" is really about 2.5 hours of cluster, and the rehearse-on-kind rule exists precisely because that 25 minutes is a fixed toll you pay every time you spend money. Rehearsing a command you could have practised for free costs the same as running it.
+
+Whole-roadmap projection: **$7–9**, against a $20 hard cap. One paid box in Week 1, three batched GPU Days, and pennies of fault-injection. Everything else runs on kind, Kaggle's free 30 GPU-hrs/week, and Modal credits.
 
 ## Cautions
 
@@ -145,9 +149,23 @@ The better reason to switch had nothing to do with price. A g4dn carries a T4, t
 
 **The lock file is not a cache.** I'd gitignored `.terraform.lock.hcl` out of habit, the way you ignore `.terraform/`. It's a lock file: it pins provider versions *and their hashes*, so `terraform init` resolves identically on another machine instead of quietly picking up whatever shipped that morning. It belongs in git. Pairing it with `~>` instead of `>=` on the provider constraint closes the other half: `>= 6.52` cheerfully permits 7.x.
 
+## Week 0 is closed
+
+The exit criteria were falsifiable on purpose, so closing it is a checklist rather than a feeling:
+
+- `make lab-up` is the daily driver, `make lab-test` schedules a GPU pod, four DCGM series in Prometheus
+- `make up` applied once, verified, and destroyed. `make destroy-check` exits 0 with nothing in state
+- budget live at $20/mo, alerts confirmed by test email
+- G-family quota approved at 8 vCPUs, on-demand and spot both
+- `make test` green in CI with no AWS credentials configured
+
+Total spend for the week: **$0.11**.
+
 ## What's next
 
 Week 1 is the driver stack, on the one paid box the plan allows: a `g4dn.xlarge` spot instance for about three hours, roughly $0.75. Install the kernel driver, the container toolkit and CUDA by hand, break the version compatibility on purpose to see what the error actually looks like, then terminate it.
+
+There's a second thread in that week I only added after digging into the toolkit docs. The `--gpus all` flag everyone reaches for is the legacy path: a hook that runs `nvidia-container-cli` on every container start. The modern path is CDI, where `nvidia-ctk cdi generate` writes a declarative spec to `/etc/cdi/nvidia.yaml` and the runtime just consumes it, which is why `--device nvidia.com/gpu=all` works and `--gpus` doesn't once you're in that mode. Same GPU, different contract. I'll set up both, time the cold starts, then upgrade the driver on purpose to watch the CDI spec go stale, because a snapshot of device paths is exactly the kind of thing that rots silently. That's not trivia. Week 2's GPU Operator uses CDI, containerd 2.0 turns it on by default, and Kubernetes DRA is built on it, so the choice is whether it's something I understand or a black box that happens to work.
 
 Everything after that runs on kind until there's a number worth paying for.
 
