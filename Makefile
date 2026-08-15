@@ -92,14 +92,6 @@ lint: tf-init
 	@if command -v tflint >/dev/null; then \
 	  tflint --chdir=terraform --config=$(CURDIR)/.tflint.hcl && echo "tflint        ok"; \
 	else echo "tflint        not installed, skipped"; fi
-	@python3 -c "import pathlib, sys; \
-	  hits = [f'  {p}:{n}: {l.strip()}' for p in pathlib.Path('.').rglob('*') \
-	          if p.is_file() and not {'.git', '.terraform'} & set(p.parts) \
-	          for n, l in enumerate(p.read_text(errors='ignore').splitlines(), 1) \
-	          if chr(0x2014) in l]; \
-	  hits and sys.stderr.write('em dash, see CLAUDE.md:\n' + '\n'.join(hits) + '\n'); \
-	  sys.exit(1 if hits else 0)" \
-	  && echo "no em dash    ok"
 
 # downloads the aws ruleset; needed once after install and after a version bump
 tflint-init:

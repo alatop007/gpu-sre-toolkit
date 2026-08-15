@@ -95,6 +95,8 @@ Mocking a module tree this size needs help. Left to the generator, `aws_iam_poli
 
 All of it runs in GitHub Actions on push, with **no AWS credentials configured for the job**. That is the invariant worth keeping: if a change ever makes CI ask for a secret, that change creates real resources.
 
+I did briefly wire the same checks into pre-commit hooks, then took them back out. Two systems that can disagree about what "clean" means is one more than I want, and the hook version is bypassable with `--no-verify` anyway, so it was never the real gate. Now CI runs `make test` and that's the whole job, which means a red build is reproducible locally with one command instead of a guess about what the runner did differently.
+
 ## What it costs
 
 The lab is $0. It's three Docker containers.
@@ -148,6 +150,21 @@ The better reason to switch had nothing to do with price. A g4dn carries a T4, t
 **Quota is a dependency with a multi-day lead time.** New accounts sit at **0 vCPUs** for the G family. Not low, zero. Spot and on-demand are separate buckets, so a spot-first node pool with on-demand fallback needs both raised or the fallback is fiction. And the Kubernetes failure mode is nasty: no error at the CLI, just a pod stuck `Pending`, which reads exactly like a taint or toleration bug. Same symptom, completely different fix, discovered mid-session with the meter running. File it on day one.
 
 **The lock file is not a cache.** I'd gitignored `.terraform.lock.hcl` out of habit, the way you ignore `.terraform/`. It's a lock file: it pins provider versions *and their hashes*, so `terraform init` resolves identically on another machine instead of quietly picking up whatever shipped that morning. It belongs in git. Pairing it with `~>` instead of `>=` on the provider constraint closes the other half: `>= 6.52` cheerfully permits 7.x.
+
+**The lock file also doesn't lock what you think it does.** A week after committing it, CI went red on a commit that touched only markdown:
+
+```
+locked provider hashicorp/aws 6.58.0 does not match configured
+version constraint >= 6.0.0, >= 6.28.0, ~> 6.52, >= 6.59.0
+```
+
+Nobody asked for `>= 6.59.0`. The lock file locks **providers**; module versions re-resolve on every `init`. My `~> 21.0` on the EKS module let 21.25.0 land on its own schedule, and 21.25.0 raised its own AWS requirement past the 6.58.0 my lock pinned.
+
+The part that took longest was that it passed locally. My `.terraform/modules/` still held 21.24.2 from an earlier init, so my machine was testing a version the repo no longer resolved to. Identical tree, green here, red there, and no commit anywhere that caused it. I only got a clean read by cloning into a temp directory and running it cold, which is now the first thing I do when CI and local disagree.
+
+Fix was `init -upgrade` plus pinning both modules to the patch: `~> 21.25.0`, `~> 6.6.0`. The general rule I took from it is broader than Terraform. **If a version can change without a commit, it will, and it will pick the day you're trying to demonstrate something.**
+
+**A guard is worth nothing until you've watched it fail.** I added a check that scanned the repo for a character I'd banned from my own writing, and it reported clean. It also reported clean with a file full of that character sitting in the tree. Two reasons, both invisible: `make` runs recipes under `/bin/sh`, where `printf '\xe2\x80\x94'` emits the twelve literal characters instead of the three bytes, and my `grep` turned out to be `ugrep`, which handles `-P` differently from the GNU grep on the CI runner. That second one is the same bug as the module pinning: local and CI quietly disagreeing. I'd already mutation-tested the Terraform assertions and trusted them. I hadn't bothered for a one-line grep, which is exactly the size of thing you skip and exactly the size of thing that's silently wrong.
 
 ## Week 0 is closed
 

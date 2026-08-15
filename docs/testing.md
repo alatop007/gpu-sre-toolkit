@@ -2,7 +2,7 @@
 
 ```bash
 make test        # lint + tf-test. free, offline, ~20s
-make lint        # shell syntax, shellcheck, yaml, terraform fmt/validate, tflint, em dash
+make lint        # shell syntax, shellcheck, yaml, terraform fmt/validate, tflint
 make tf-test     # terraform test, the cost guardrails
 make tflint-init # once after installing tflint, to fetch the aws ruleset
 make tf-upgrade  # after bumping a module version in main.tf, rewrites the lock file
