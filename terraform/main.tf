@@ -12,9 +12,12 @@ locals {
   }
 }
 
+# patch-level pin, not `~> 6.0`. .terraform.lock.hcl locks providers only, so a
+# minor module release lands unannounced on a fresh init and can raise the
+# provider floor above the locked version. That is a CI break nobody committed.
 module "vpc" {
   source  = "terraform-aws-modules/vpc/aws"
-  version = "~> 6.0"
+  version = "~> 6.6.0"
 
   name = var.name
   cidr = "10.0.0.0/16"
@@ -37,9 +40,12 @@ module "vpc" {
   tags = local.tags
 }
 
+# 21.25.0 is what raised the aws floor to >= 6.59 and broke CI on a clean
+# checkout while a cached 21.24.2 kept passing locally. Bump deliberately:
+# change this, run `make tf-upgrade`, commit the lock file with it.
 module "eks" {
   source  = "terraform-aws-modules/eks/aws"
-  version = "~> 21.0"
+  version = "~> 21.25.0"
 
   name               = var.name
   kubernetes_version = var.k8s_version

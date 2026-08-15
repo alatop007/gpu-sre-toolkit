@@ -2,11 +2,13 @@
 
 ```bash
 make test        # lint + tf-test. free, offline, ~20s
-make lint        # shell syntax, shellcheck, yaml, terraform fmt/validate, tflint
+make lint        # shell syntax, shellcheck, yaml, terraform fmt/validate, tflint, em dash
 make tf-test     # terraform test, the cost guardrails
 make tflint-init # once after installing tflint, to fetch the aws ruleset
-make hooks       # once per clone, installs the pre-commit and pre-push hooks
+make tf-upgrade  # after bumping a module version in main.tf, rewrites the lock file
 ```
+
+There are no git hooks. Checks run in `make test` and CI runs `make test`, so there is one place to look when something is red and one place to change when a rule moves.
 
 Everything here runs without AWS credentials, without a cluster, and without creating a resource. That is deliberate: a test suite you hesitate to run because it might cost something is a test suite you don't run.
 
@@ -55,7 +57,7 @@ Worth being explicit, because a green suite invites the assumption that everythi
 - **The kind lab has no unit tests.** Its test is `make lab-test`, which needs a running cluster and is therefore not part of `make test`. It asserts the thing that matters: a pod requesting `nvidia.com/gpu` actually schedules.
 - **Alert rules aren't tested yet.** The fake exporter emits no `DCGM_FI_DEV_XID_ERRORS`, so an Xid rule can't be exercised against live data. `promtool test rules` needs no exporter and is the right tool when those rules exist, around Week 3.
 - **`shellcheck` and `tflint` are optional locally.** `make lint` skips either one if it is not on PATH and says so rather than passing silently, because a check that quietly disappears is worse than one that is absent. CI installs both, so they always run there. Locally: `apt install shellcheck`, and for tflint the install script from the project README followed by `make tflint-init`.
-- **Hooks are advisory locally.** `git commit --no-verify` skips them entirely, which is why CI runs them too.
+- **Nothing runs at commit time.** There are no git hooks, so a bad commit is caught by CI rather than refused locally. That is the deliberate trade: one definition of "clean" that cannot be bypassed with `--no-verify`, at the cost of finding out a minute later.
 
 ## tflint
 
@@ -63,46 +65,11 @@ Worth being explicit, because a green suite invites the assumption that everythi
 
 `.tflint.hcl` enables the terraform ruleset at its `recommended` preset plus the AWS ruleset, which is where the instance-type and IAM checks live. `terraform_module_pinned_source` is switched off deliberately: it fires on the upstream VPC and EKS modules, which are pinned by version in `main.tf` and are not ours to restructure.
 
-## pre-commit
-
-```bash
-uv tool install pre-commit   # or pipx install pre-commit
-make hooks                   # installs both hook types, once per clone
-```
-
-`.git/hooks/` is not tracked, so a fresh clone has no hooks until `make hooks` runs. It fails loudly if `pre-commit` is missing rather than skipping, because silently not installing a guard is how you find out at review time.
-
-The config is deliberately thin. `make lint` stays the single definition of "clean" and the hook just calls it, so there is no second copy of the terraform fmt / validate / tflint rules free to drift. The rest of the hooks check things `make lint` cannot see.
-
-| Hook | Stage | Catches |
-|---|---|---|
-| `make-lint` | commit | the same thing CI runs, on the files that would change it |
-| `make-tf-test` | push | the cost guardrails. ~10s, too slow per commit, too important to leave to CI alone |
-| `no-env-file` | commit | `.env` reaching the index, which only happens via `git add -f` |
-| `no-em-dash` | commit | the character CLAUDE.md bans outright |
-| `detect-aws-credentials`, `detect-private-key` | commit | an access key id or key material in staged content |
-| `trailing-whitespace`, `end-of-file-fixer`, `check-yaml`, `check-merge-conflict`, `check-added-large-files` | commit | ordinary hygiene |
-
-`make-lint` carries a `files:` filter, so a docs-only commit does not pay for a `terraform init`. `make-tf-test` is `always_run` on push instead, because a diff touching no `.tf` file can still change what the config costs.
-
-Two details that are not obvious and cost time to rediscover:
-
-- **pygrep compiles its pattern as bytes.** A `\u2014` pattern raises `bad escape \u` and the hook crashes rather than failing cleanly. The em dash is written as its UTF-8 bytes, `\xe2\x80\x94`, in single quotes so YAML passes them through unexpanded. Writing the character literally would make the config file the first thing the hook rejects.
-- **The en dash is left alone on purpose.** `2–4 hr` and `3–5 minutes` are legitimate numeric ranges, so a blanket ban would be false positives.
-
-Same mutation-testing rule as the terraform tests: each guard was broken on purpose and confirmed to fail.
-
-| Mutation | Result |
-|---|---|
-| a file containing an em dash | `no-em-dash` fails and prints file, line and content |
-| `pre-commit run no-env-file --files .env` | `no-env-file` fails with the .env.sample message |
-| misaligned `variable` block in `variables.tf` | `make-lint` fails on `terraform fmt` |
-
 ## CI
 
 `.github/workflows/ci.yml` runs `make test` on push to `main`, on every pull request, and on manual dispatch. It installs Terraform, tflint and shellcheck first, so the run is stricter than a default local one.
 
-It also runs `pre-commit run --all-files`, because hooks live in `.git/hooks/` and `--no-verify` bypasses them. `SKIP=make-lint,make-tf-test` keeps that step from re-running the two hooks that are just `make test` under another name.
+`make test` is the whole job. Nothing runs in CI that you cannot run locally with the same command, which is why a red build is reproducible in one step rather than a guess about what the runner did differently.
 
 **No AWS credentials are configured for that job, and none are needed.** Every check is `command = plan` against mocks. That is the useful invariant: if a change ever makes CI ask for credentials, that change creates real resources, and the missing secret is the alarm.
 

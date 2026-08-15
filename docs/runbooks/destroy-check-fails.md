@@ -88,7 +88,7 @@ Check the tags before deleting anything you did not recognise. The sweep is acco
 ## Prevention
 
 - `make destroy-check` before closing the laptop, every session. It is in the Weekly Habits list for the whole 24 weeks, not just GPU Days.
-- Exit code, not eyeballs. It exits 0 clean and 1 dirty, so it can gate a script or a pre-commit hook. Reading six lines of output at 1am is how a NAT gateway survives a month.
+- Exit code, not eyeballs. It exits 0 clean and 1 dirty, so it can gate a script or a CI step. Reading six lines of output at 1am is how a NAT gateway survives a month.
 - Never `kubectl apply` a Service of type LoadBalancer in a cluster you plan to destroy the same day without deleting it first. That single habit prevents most of this page.
 - The budget is the backstop, not the control. At $20/mo the 25% alert fires at $5, roughly 4.5 days of a forgotten NAT gateway. It will catch the leak; it will not catch it quickly.
 - To remove the NAT risk entirely, put the node group in public subnets and set `enable_nat_gateway = false`. Less production-shaped, $0.045/hr cheaper, and structurally unable to leak.

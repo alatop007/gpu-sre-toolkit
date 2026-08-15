@@ -36,13 +36,5 @@ jobs:
 
       - run: make tflint-init
 
-      # local hooks are bypassable with --no-verify, so CI is where they bind.
-      # make-lint and make-tf-test are skipped here because the next step is
-      # already both of them.
-      - name: pre-commit hooks
-        run: pipx run pre-commit run --all-files --show-diff-on-failure
-        env:
-          SKIP: make-lint,make-tf-test
-
       # no AWS credentials are configured for this job, and none are needed
       - run: make test

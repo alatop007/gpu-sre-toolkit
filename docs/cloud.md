@@ -343,12 +343,30 @@ Region comes from `LAB_REGION`, then `AWS_REGION`, then us-east-1, reading the s
 
 ## Version pinning
 
-VPC on `~> 6.0`, EKS on `~> 21.0`, AWS provider on `~> 6.52`, Terraform `>= 1.5.7` (the floor the EKS module declares).
+VPC on `~> 6.6.0`, EKS on `~> 21.25.0`, AWS provider on `~> 6.52`, Terraform `>= 1.5.7` (the floor the EKS module declares).
 
 VPC `~> 5.0` validated fine but emitted a deprecation warning from inside the module (`data.aws_region.current.name`) under provider 6.x, unfixable from this config. v6 is also the pairing the EKS v21 examples use, and `terraform validate` comes back clean on it.
 
 The provider constraint is `~>` rather than `>=` deliberately. `>= 6.52` permits 7.x, and a major provider bump is exactly the kind of thing that turns a rehearsed GPU Day into a debugging session with the meter running.
 
 `.terraform.lock.hcl` is committed. It records the provider version *and its hashes*, so `terraform init` resolves identically on another machine instead of quietly picking up whatever is newest that morning. Ignoring it is a common reflex and the wrong one: it is a lock file, not a cache.
+
+### Modules are pinned to the patch, and here is what taught us that
+
+The lock file locks **providers only**. Module versions are resolved fresh on every `init`, so `~> 21.0` means any 21.x can arrive without a commit.
+
+That is not theoretical. EKS module 21.25.0 raised its own requirement to `aws >= 6.59` while the committed lock pinned 6.58.0. CI broke on a clean checkout with `locked provider ... does not match configured version constraint`, and it kept passing locally, because a warm `.terraform/modules/` still held 21.24.2. A green local run and a red CI run, from an identical tree, with nobody having changed anything.
+
+Hence `~> 21.25.0` and `~> 6.6.0`: patch releases only, minor bumps by hand. To bump one:
+
+```bash
+# edit the version in terraform/main.tf, then
+make tf-upgrade     # re-resolves modules and providers, rewrites the lock file
+make test
+```
+
+Commit `main.tf` and `.terraform.lock.hcl` **together**. Splitting them across commits reintroduces exactly the mismatch above.
+
+The general rule: if a version can change without a commit, it will, and it will do so on the day you are trying to demonstrate something.
 
 Verify any change for free before spending, with `make test` and `make plan`. See [testing.md](testing.md).

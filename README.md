@@ -21,7 +21,6 @@ _Diagram is a placeholder replace as the cluster takes shape._
 ## Quickstart
 
 ```bash
-make hooks           # once per clone: install the pre-commit and pre-push hooks
 make lab-up          # kind + fake-gpu-operator + kube-prometheus-stack (free)
 make lab-test        # smoke test: a pod requesting nvidia.com/gpu actually schedules
 make lab-down        # delete the kind cluster

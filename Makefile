@@ -1,4 +1,4 @@
-.PHONY: lab-up lab-test lab-down plan up down destroy-check set-budget set-quota test lint tf-init tf-test tflint-init hooks
+.PHONY: lab-up lab-test lab-down plan up down destroy-check set-budget set-quota test lint tf-init tf-test tflint-init tf-upgrade
 
 # GPU Day #2 needs A10G/bf16: consumed by the Karpenter NodePool in Week 2, not by the node group here
 GPU_INSTANCE_TYPE ?= g4dn.xlarge
@@ -69,6 +69,14 @@ test: lint tf-test
 tf-init:
 	@$(TF) init -input=false -backend=false >/dev/null
 
+# run after changing a module version in main.tf, then commit the lock file in
+# the same commit. Modules are not locked by .terraform.lock.hcl, so a module
+# bump can move the provider floor past what the lock pins and CI fails on a
+# clean checkout while a warm .terraform/ locally still passes.
+tf-upgrade:
+	@$(TF) init -input=false -backend=false -upgrade
+	@git -C . diff --stat -- terraform/.terraform.lock.hcl
+
 # each optional tool is an if/else, never `cmd && ok || skipped`: that form
 # prints "not installed" when the tool ran and *failed*, turning a real lint
 # error into a passing build
@@ -84,19 +92,18 @@ lint: tf-init
 	@if command -v tflint >/dev/null; then \
 	  tflint --chdir=terraform --config=$(CURDIR)/.tflint.hcl && echo "tflint        ok"; \
 	else echo "tflint        not installed, skipped"; fi
+	@python3 -c "import pathlib, sys; \
+	  hits = [f'  {p}:{n}: {l.strip()}' for p in pathlib.Path('.').rglob('*') \
+	          if p.is_file() and not {'.git', '.terraform'} & set(p.parts) \
+	          for n, l in enumerate(p.read_text(errors='ignore').splitlines(), 1) \
+	          if chr(0x2014) in l]; \
+	  hits and sys.stderr.write('em dash, see CLAUDE.md:\n' + '\n'.join(hits) + '\n'); \
+	  sys.exit(1 if hits else 0)" \
+	  && echo "no em dash    ok"
 
 # downloads the aws ruleset; needed once after install and after a version bump
 tflint-init:
 	@tflint --init --config=$(CURDIR)/.tflint.hcl
-
-# one-time, per clone. .git/hooks/ is not tracked, so a fresh clone has none.
-# this one fails loudly rather than skipping: you asked for the hooks, and
-# silently not installing them is how you find out at review time.
-hooks:
-	@command -v pre-commit >/dev/null || { \
-	  echo "pre-commit not installed. uv tool install pre-commit (or pipx install pre-commit)" >&2; exit 1; }
-	@pre-commit install --install-hooks
-	@echo "hooks         pre-commit + pre-push installed"
 
 # mock_provider + command=plan: asserts the cost guardrails without an AWS account
 tf-test: tf-init
