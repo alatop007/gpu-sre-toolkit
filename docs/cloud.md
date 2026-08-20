@@ -94,6 +94,8 @@ A `DENIED` request is deliberately not in the skip filter, so the next run files
 | `make plan` | $0 | `init` + `plan -out=tf.plan`. Repeat as often as you like |
 | `make up` | 💰 | applies `tf.plan`, then deletes it |
 | `make down` | $0 | `destroy -auto-approve` |
+| `make gpu-box` | 💰 | one throwaway GPU instance, no cluster. Spot first, on-demand fallback. Rehearse locally first |
+| `make gpu-box-down` | $0 | terminates it, deletes the SG and key, runs `destroy-check` |
 | `make destroy-check` | $0 | asserts nothing billable survived |
 
 `up` refuses to run without a saved plan:
@@ -117,6 +119,113 @@ make destroy-check                          # the falsifiable part
 ```
 
 `terraform -chdir=terraform output -raw kubeconfig_command` prints the update-kubeconfig line with the name and region already filled in, so nobody has to remember flag order on a paid clock.
+
+---
+
+## The throwaway GPU box
+
+A separate paid path that has nothing to do with the cluster. One `g4dn.xlarge`, Ubuntu 22.04, root, a real Tesla T4, and no Kubernetes anywhere near it. Spot by default, on-demand when spot has no capacity.
+
+### Rehearse it locally, then run it here
+
+**Do the whole install on the laptop first, then do it again on this box.** The development laptop has a GeForce MX450: Turing, compute capability 7.5, the same as the T4. The kernel driver, the CUDA libraries, the container toolkit, the legacy hook, CDI, stale specs and version mismatches all behave the same way there, for free and with as many attempts as you want.
+
+The rehearsal is not a substitute for this run, it is what makes it worth its rate. Arrive having already met the errors and the paid hours go to measuring what only a datacenter card has: **16 GB of VRAM** against the laptop's 2, tensor cores, a DCGM that supports its full field set rather than returning N/A for half of it, the datacenter `nvidia-smi` fields, and `cuda-compat` forward compatibility, which does not work on GeForce at all. Kaggle's free 2×T4 is a closer rehearsal still for several of those.
+
+Then diff the two runs. Every timing that moved, every field that appeared, every command that behaved differently. That comparison is usually the most useful thing to come out of the session.
+
+```bash
+make gpu-box                                # 💰 launches and prints the ssh line
+ssh -i gpu-box.pem ubuntu@<ip>
+cat /run/systemd/shutdown/scheduled         # confirm the dead-man switch armed, first thing
+# ... the same install as the rehearsal, from your own notes ...
+make gpu-box-down                           # ✂️ terminate + clean up + destroy-check
+```
+
+It is a shell script rather than Terraform, and the reasoning is in [adr/001-gpu-box-is-a-script.md](adr/001-gpu-box-is-a-script.md). Short version: the box terminates itself by design, which is precisely the thing Terraform cannot model without permanent drift.
+
+### The dead-man switch, and why it re-arms itself
+
+`make gpu-box` writes an epoch deadline into `/etc/gpu-box-deadline`, installs
+`gpu-box-deadline.service` enabled at boot, and sets the instance's shutdown behaviour to
+**terminate**. At the deadline the box powers off, and powering off terminates it.
+
+**It re-arms on every boot, and that is not decoration.** The first version wrote a plain
+`shutdown -P +240` into user-data. Measured 2026-08-20: **a reboot silently cancels a
+scheduled shutdown**, and user-data only executes on first boot, so from the first reboot the
+box was unprotected. Installing an NVIDIA driver *requires* a reboot, which makes that the
+normal path rather than an edge case. The deadline file survives; the schedule is rebuilt from
+it at every boot.
+
+That matters more than it sounds. Every other paid thing in this repo is behind `make down`,
+which needs you awake and at the keyboard. A bare EC2 instance is the one that gets left
+running: laptop sleeps, SSH drops, you go to bed, and a $0.66 session is $22 by Wednesday. The
+switch runs **inside the guest**, so it survives your laptop dying, your network dropping and
+you forgetting.
+
+Terminate rather than stop is deliberate. A stopped instance stops charging for compute and
+keeps charging for its root volume, which is the leak nobody notices.
+
+Your $20 budget alarm does not cover this. Budgets evaluate a few times a day against delayed
+billing data, so that email arrives hours after the money is gone. The alarm reports. The
+switch prevents.
+
+```bash
+cat /run/systemd/shutdown/scheduled   # confirm it is armed. do this first, every session
+sudo rm /etc/gpu-box-deadline         # disarm permanently, and then the bill is yours
+```
+
+`GPU_BOX_HOURS=2 make gpu-box` shortens it.
+
+### What it costs, and what actually happened
+
+Spot price for `g4dn.xlarge` is per-AZ and the spread is real: on 2026-08-17 it ran $0.3051 in
+us-east-1c against $0.3431 in us-east-1d, 12% on an identical card. The script reads live
+prices at launch and walks them **cheapest first**, because a price is not an offer.
+
+**On 2026-08-20 every AZ in us-east-1 returned `InsufficientInstanceCapacity`**, for
+`g4dn.xlarge` and `g4dn.2xlarge` alike, while `describe-spot-price-history` happily quoted
+prices for all five. Region-shopping is not available either: the G-family quota is per-region
+and only us-east-1 has one. So the script falls back through the whole list and then tells you
+to use on-demand.
+
+Two things worth knowing from that day:
+
+- **Spot pricing inverts.** `g4dn.2xlarge` at $0.3250 was *cheaper* than `g4dn.xlarge` at
+  $0.3268: same T4, twice the CPU, because demand concentrates on the smaller size.
+- **On-demand is a separate capacity pool** and worked first try, at $0.526/hr, within 4% of
+  what spot had been quoting anyway. `GPU_BOX_MARKET=on-demand make gpu-box`.
+
+| Component | Rate |
+|---|---|
+| `g4dn.xlarge` spot | ~$0.31 to $0.33/hr, when capacity exists |
+| `g4dn.xlarge` on-demand | $0.526/hr |
+| 80 GB gp3 root | $0.0088/hr |
+| **measured session, 75 min on-demand** | **$0.66** |
+
+**Budget for the driver install, not the work.** That session spent **1862 seconds, 31
+minutes**, installing the NVIDIA driver, plus a reboot cycle. On a 3 hr GPU Day that is 17% of
+the meter gone before anything interesting happens. Name the driver packages explicitly rather
+than letting `ubuntu-drivers install --gpgpu` choose: it picked the 595 branch, pulled a whole
+new kernel, installed modules for *that* kernel rather than the running one, and landed
+`nvidia-headless-no-dkms`, which ships no `nvidia-smi`.
+
+80 GB is not generosity. The Ubuntu AMI ships an 8 GB root, and a driver install plus two CUDA
+images plus a load test will fill that and fail somewhere unhelpful with the meter running.
+
+No MaxPrice is set, so the spot ceiling is the on-demand rate. Capping tighter invites an
+interruption mid-session, and losing a half-finished measurement costs more in time than the
+few cents it saves.
+
+### SSH is opened to your address only
+
+The script reads your public IP from `checkip.amazonaws.com` and authorises `<your-ip>/32` on port 22. If that lookup fails it refuses to launch rather than falling back to `0.0.0.0/0`. A GPU box with open SSH is found by scanners in minutes and is running someone else's miner by morning, on your bill, inside your quota.
+
+The rule set is rebuilt on every launch, because your IP changes between sessions and stale `/32` entries from a cafe three weeks ago are exactly what nobody ever prunes.
+
+### Nothing on it persists
+
+It is a throwaway. Notes go to `lab-notes`, anything reusable becomes a doc or a script in this repo, and the box dies. `make gpu-box` run twice will not start a second meter; it prints the running box's ssh line instead.
 
 ---
 

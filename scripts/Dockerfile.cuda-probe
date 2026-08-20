@@ -1,0 +1,8 @@
+# CUDA base images ship no interpreter, and the probe has to call into the image's
+# own libcudart rather than the host's. Adding python3 is the whole point of this
+# layer: `nvidia-smi` inside a container is the injected host binary and tells you
+# nothing about the image's CUDA version.
+ARG BASE=nvidia/cuda:13.0.3-base-ubuntu24.04
+FROM ${BASE}
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 \
+ && rm -rf /var/lib/apt/lists/*

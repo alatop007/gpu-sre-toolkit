@@ -1,8 +1,10 @@
-.PHONY: lab-up lab-test lab-down plan up down destroy-check set-budget set-quota test lint tf-init tf-test tflint-init tf-upgrade
+.PHONY: lab-up lab-test lab-down plan up down gpu-burn cuda-probe kaggle-probe gpu-box gpu-box-down destroy-check set-budget set-quota test lint tf-init tf-test tflint-init tf-upgrade
 
 # GPU Day #2 needs A10G/bf16: consumed by the Karpenter NodePool in Week 2, not by the node group here
 GPU_INSTANCE_TYPE ?= g4dn.xlarge
 KIND_CLUSTER      ?= aiops-lab
+BURN_SECONDS      ?= 60
+CUDA_IMAGE        ?= nvidia/cuda:13.0.3-base-ubuntu24.04
 TF                ?= terraform -chdir=terraform
 
 # pinned: docs/lab.md asserts exact behaviour (port name gpu-metrics, the
@@ -51,6 +53,33 @@ up:
 
 down:
 	$(TF) destroy -auto-approve
+
+# $0, and needs a real NVIDIA GPU on this host, not kind. the kind lab fakes the
+# device plugin and nothing below it, so neither of these works there.
+gpu-burn:
+	@python3 scripts/gpu-burn.py $(BURN_SECONDS)
+
+# $0 on Kaggle's free tier (30 GPU-hrs/week). pushes a PRIVATE kernel to your
+# account, runs it on a real datacenter card, and prints the diff block. no Docker
+# there, so it cannot cover the CDI timings. see kaggle/README.md
+kaggle-probe:
+	@bash scripts/kaggle-probe.sh
+
+cuda-probe:
+	@docker build -q -t cuda-probe:local --build-arg BASE=$(CUDA_IMAGE) \
+	  -f scripts/Dockerfile.cuda-probe scripts/ >/dev/null
+	@docker run --rm --gpus all -v $(CURDIR)/scripts/cuda-probe.py:/p.py:ro cuda-probe:local python3 /p.py
+
+# 💰 one throwaway spot GPU box, no cluster, no Terraform. rehearse the install on
+# the laptop's own Turing card first, then do it here: same procedure, but the
+# paid hours buy 16 GB VRAM and a full DCGM field set. it carries its own
+# dead-man switch (GPU_BOX_HOURS), which is why it is safe to leave and why it is
+# not Terraform. see docs/adr/001-gpu-box-is-a-script.md
+gpu-box:
+	@GPU_INSTANCE_TYPE=$(GPU_INSTANCE_TYPE) bash scripts/gpu-box.sh
+
+gpu-box-down:
+	@bash scripts/gpu-box-down.sh
 
 destroy-check:
 	@bash scripts/destroy-check.sh

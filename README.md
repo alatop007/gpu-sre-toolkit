@@ -24,12 +24,17 @@ _Diagram is a placeholder replace as the cluster takes shape._
 make lab-up          # kind + fake-gpu-operator + kube-prometheus-stack (free)
 make lab-test        # smoke test: a pod requesting nvidia.com/gpu actually schedules
 make lab-down        # delete the kind cluster
+make gpu-burn        # load-test a real local GPU, no CUDA toolchain needed
+make cuda-probe      # driver vs runtime version, and forward-compat
+make kaggle-probe    # same probes on a free datacenter GPU via Kaggle (free)
 make set-quota       # request G-instance vCPUs (do this first, approval takes days)
 make set-budget      # apply the AWS Budget + alerts
 make test            # lint + terraform cost guardrails. free, offline, no AWS account
 make plan            # terraform plan, free, read it before spending
 make up              # apply the saved plan (paid)
 make down            # terraform destroy
+make gpu-box         # one throwaway GPU box, self-terminates after 4h (paid)
+make gpu-box-down    # terminate it and clean up
 make destroy-check   # verify nothing billable is left running
 ```
 
@@ -39,17 +44,19 @@ Split by what it costs to run, so the tree answers "what's free?" without openin
 
 ```
 lab/              $0.  kind.yaml, fgo-values.yaml, manifests/ (the daily driver)
+kaggle/           $0.  probe.py + metadata template: a real datacenter GPU, free
 terraform/        💰   VPC + EKS. the only thing here that bills
-scripts/               destroy-check.sh, set-budget.sh, set-quota.sh
+scripts/               one per make target: destroy-check, set-budget, set-quota,
+                       gpu-box, gpu-box-down, gpu-burn, cuda-probe
 aws/                   budget.json, budget-notifications.json (API payload templates)
-docs/                  guides, runbooks/, blog/
+docs/                  guides, runbooks/, adr/, blog/
 ```
 
 Each script is named after the `make` target that calls it. Everything under `lab/` is free to run and free to break, which is the point.
 
-Three guides. [docs/lab.md](docs/lab.md) is the $0 kind lab. [docs/cloud.md](docs/cloud.md) is everything AWS: account setup, the Terraform component by component, what bills, and teardown. [docs/testing.md](docs/testing.md) is the free test suite.
+Four guides. [docs/driver-stack.md](docs/driver-stack.md) is the layer-by-layer driver reference: who provides what, every failure mode with its real error string, and measured numbers. [docs/lab.md](docs/lab.md) is the $0 kind lab. [docs/cloud.md](docs/cloud.md) is everything AWS: account setup, the Terraform component by component, what bills, and teardown. [docs/testing.md](docs/testing.md) is the free test suite.
 
-When something breaks, start from the symptom: [docs/runbooks/](docs/runbooks/) covers a lab that won't start, a GPU pod stuck `Pending`, missing DCGM metrics, AWS auth and quota failures, and a `destroy-check` that won't go green. Each is symptoms → probable causes → diagnostics → fix → prevention.
+When something breaks, start from the symptom: [docs/runbooks/](docs/runbooks/) covers a lab that won't start, a GPU pod stuck `Pending`, missing DCGM metrics, AWS auth and quota failures, a `destroy-check` that won't go green, a driver/library version mismatch, and a GPU container that won't start while the host is fine. Each is symptoms → probable causes → diagnostics → fix → prevention.
 
 Write-up of how the lab was built and what it cost: [Week 0: a GPU-on-Kubernetes lab that bills $0](docs/blog/week-0-a-gpu-lab-that-bills-nothing.md).
 
@@ -61,11 +68,17 @@ Write-up of how the lab was built and what it cost: [Week 0: a GPU-on-Kubernetes
 
 ## Design decisions
 
-_ADRs land here as they're made._
+- [001: the throwaway GPU box is a shell script, not Terraform](docs/adr/001-gpu-box-is-a-script.md). Everything else here is Terraform. This one resource terminates itself on purpose, which is the one lifecycle Terraform cannot hold without permanent drift.
 
 ## Cost notes
 
-Free-first. `make lab-up` is the daily driver and bills nothing: dashboards, alerts, and Helm charts get built against fake DCGM metrics on kind. `make up` is the only path that touches paid cloud, and it runs as a batched 2–4 hr session, never overnight: EKS control plane $0.10/hr + NAT $0.045/hr + one t3.large spot ~$0.025/hr ≈ **$0.53 for a 3 hr session**. The Week 0 proving run held the cluster for about 40 minutes and was billed **$0.11**, so the rate table is measured, not guessed. Allow for `make up` at ~14 min and `make down` at ~10, most of it the control plane. That cluster is CPU only. GPU capacity arrives through Karpenter in Week 2, which is also when `GPU_INSTANCE_TYPE` starts being read (g4dn.xlarge default, g5.xlarge for GPU Day #2's A10G and bf16 work). `make destroy-check` runs before closing the laptop. Full breakdown in [docs/cloud.md](docs/cloud.md).
+Free-first. `make lab-up` is the daily driver and bills nothing: dashboards, alerts, and Helm charts get built against fake DCGM metrics on kind. `make up` is the only path that touches paid cloud, and it runs as a batched 2–4 hr session, never overnight: EKS control plane $0.10/hr + NAT $0.045/hr + one t3.large spot ~$0.025/hr ≈ **$0.53 for a 3 hr session**. The Week 0 proving run held the cluster for about 40 minutes and was billed **$0.11**, so the rate table is measured, not guessed. Allow for `make up` at ~14 min and `make down` at ~10, most of it the control plane. That cluster is CPU only. GPU capacity arrives through Karpenter in Week 2, which is also when `GPU_INSTANCE_TYPE` starts being read by the cluster (g4dn.xlarge default, g5.xlarge for GPU Day #2's A10G and bf16 work). `make destroy-check` runs before closing the laptop. Full breakdown in [docs/cloud.md](docs/cloud.md).
+
+`make gpu-box` is the one paid path that skips the cluster entirely: a single `g4dn.xlarge` with a real T4. Spot at ~$0.31 to $0.33/hr when capacity exists, on-demand at $0.526/hr when it does not, plus $0.0088/hr for the root volume. A measured 75 minute session cost **$0.66**. It walks live spot prices cheapest first and falls back to on-demand, opens SSH to your address only, and carries a self-terminate deadline inside the guest that **re-arms on every boot**, so it stops billing whether or not you are awake to run `make gpu-box-down`.
+
+Budget for the driver install, not the work: `ubuntu-drivers install --gpgpu` took **31 minutes** of that 75, so name your driver packages explicitly instead. Full account in [docs/cloud.md](docs/cloud.md).
+
+Rehearse before you launch it. The driver stack, the container toolkit, legacy hook against CDI and every version-mismatch failure mode behave the same on any Turing card, including the dev laptop's, at no cost. Do the install there first, then do it again here, where the paid hours buy what only a T4 has: 16 GB of VRAM, tensor cores, a DCGM that supports its full field set, and the datacenter `nvidia-smi` fields. Then write down every way the two runs differed, which is the part worth keeping.
 
 Two account guardrails, both Week 0, both `.env`-driven, both written up in [docs/cloud.md](docs/cloud.md):
 

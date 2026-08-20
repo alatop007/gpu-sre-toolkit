@@ -9,11 +9,16 @@ Symptom first. Find the row that matches what you're seeing, not the component y
 | Prometheus has no DCGM series; Grafana GPU panels empty | [no-gpu-metrics.md](no-gpu-metrics.md) |
 | `aws` calls fail; quota reads 0; budget script errors | [aws-preflight.md](aws-preflight.md) |
 | `make destroy-check` exits non-zero, or the bill says otherwise | [destroy-check-fails.md](destroy-check-fails.md) |
+| `nvidia-smi` says `Driver/library version mismatch` | [driver-library-mismatch.md](driver-library-mismatch.md) |
+| GPU container will not start, but host `nvidia-smi` is fine | [cdi-spec-stale.md](cdi-spec-stale.md) |
+| `make gpu-box` fails with `InsufficientInstanceCapacity` or a quota error | [gpu-box-wont-launch.md](gpu-box-wont-launch.md) |
 
 Each follows the same five beats: symptoms → probable causes → diagnostics → fix → prevention.
 
 Two conventions worth knowing before you use any of them.
 
-**Everything here is the $0 kind lab unless a step is marked 💰.** You can run the diagnostics as often as you like. The only runbook that touches billable resources is `destroy-check-fails.md`, and its whole job is to make things stop billing.
+**The last two runbooks are host-level, not kind.** They cover the driver stack on a machine with a real NVIDIA GPU, which is where layers 1 to 3 live. The kind lab fakes layer 4 and cannot produce either symptom.
+
+**Everything else here is the $0 kind lab unless a step is marked 💰.** You can run the diagnostics as often as you like. The only runbook that touches billable resources is `destroy-check-fails.md`, and its whole job is to make things stop billing.
 
 **Versions matter.** These were written against kind v0.32.0 (Kubernetes v1.36.1), fake-gpu-operator `0.0.59`, and kube-prometheus-stack `88.2.0`, the versions pinned in the Makefile. Chart resource names and label keys move between releases. If a selector below matches nothing, check the pin before assuming the runbook is wrong.

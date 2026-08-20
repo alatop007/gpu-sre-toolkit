@@ -9,3 +9,7 @@ tf.plan
 # but not the lock file: it pins provider versions and hashes, and is committed
 # on purpose. .terraform.* above would otherwise swallow it.
 !.terraform.lock.hcl
+
+# kaggle-probe run output: regenerated on every run, and the log is tied to one
+# account's kernel. the findings belong in docs/, not the raw dumps.
+kaggle/out/

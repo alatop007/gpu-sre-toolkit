@@ -133,7 +133,7 @@ Whole-roadmap projection: **$7–9**, against a $20 hard cap. One paid box in We
 
 ## Lessons learnt
 
-**The cheapest GPU wasn't in the family I was searching.** I filtered the EC2 console on `g5` and concluded `g5.xlarge` at $1.006/hr was the floor. Two things were wrong with that. The price column was on-demand, and I'd be buying spot. And the cheapest x86 NVIDIA instance AWS rents isn't in the g5 family at all. `g4dn.xlarge` is $0.526/hr on-demand, ~$0.16–0.25 spot. Half the price for work where the GPU model is irrelevant: installing drivers, reading `nvidia-smi`, watching `dcgmi dmon` under load. I was paying for root on a VM, not for FLOPs.
+**The cheapest GPU wasn't in the family I was searching.** I filtered the EC2 console on `g5` and concluded `g5.xlarge` at $1.006/hr was the floor. Two things were wrong with that. The price column was on-demand, and I'd be buying spot. And the cheapest x86 NVIDIA instance AWS rents isn't in the g5 family at all. `g4dn.xlarge` is $0.526/hr on-demand, ~$0.16–0.25 spot (measured $0.31–0.33 three days later, and unavailable at any price on 2026-08-20; see the update below). Half the price for work where the GPU model is irrelevant: installing drivers, reading `nvidia-smi`, watching `dcgmi dmon` under load. I was paying for root on a VM, not for FLOPs.
 
 The better reason to switch had nothing to do with price. A g4dn carries a T4, the same card Kaggle hands out free. My paid box and my free tier now have identical constraints: fp16 yes, bf16 no, AWQ yes, FP8 no. One cheat-sheet covers both.
 
@@ -181,6 +181,12 @@ Total spend for the week: **$0.11**.
 ## What's next
 
 Week 1 is the driver stack, on the one paid box the plan allows: a `g4dn.xlarge` spot instance for about three hours, roughly $0.75. Install the kernel driver, the container toolkit and CUDA by hand, break the version compatibility on purpose to see what the error actually looks like, then terminate it.
+
+> **Update, 2026-08-20.** Two things in that paragraph turned out to be wrong, and both are worth more than the original claim.
+>
+> The box was not needed for the driver stack at all. Nobody had checked the laptop, which has a GeForce MX450: Turing, compute capability **7.5, the same as the T4**. Layers 1 to 3 behave identically on it, so the whole of Week 1's driver work happened for **$0**. The paid box got reordered rather than removed: it is where you go for what only a datacenter card has, and it earned that when DCGM reported **9 of 9 fields** there against 0 on a free tier that could not start its host engine.
+>
+> And $0.75 was optimistic. Spot was unavailable in **every AZ** on the day, so it ran on-demand, and `ubuntu-drivers install --gpgpu` spent **31 minutes** installing a driver. The session cost **$0.66** for 75 minutes, most of it `apt`. The full account is in [docs/cloud.md](../cloud.md) and the layer-by-layer reference is in [docs/driver-stack.md](../driver-stack.md).
 
 There's a second thread in that week I only added after digging into the toolkit docs. The `--gpus all` flag everyone reaches for is the legacy path: a hook that runs `nvidia-container-cli` on every container start. The modern path is CDI, where `nvidia-ctk cdi generate` writes a declarative spec to `/etc/cdi/nvidia.yaml` and the runtime just consumes it, which is why `--device nvidia.com/gpu=all` works and `--gpus` doesn't once you're in that mode. Same GPU, different contract. I'll set up both, time the cold starts, then upgrade the driver on purpose to watch the CDI spec go stale, because a snapshot of device paths is exactly the kind of thing that rots silently. That's not trivia. Week 2's GPU Operator uses CDI, containerd 2.0 turns it on by default, and Kubernetes DRA is built on it, so the choice is whether it's something I understand or a black box that happens to work.
 

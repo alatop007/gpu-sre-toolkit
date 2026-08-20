@@ -61,7 +61,7 @@ nvidia.com/mig.strategy=mixed   run.ai/fake.gpu=true
 
 Node selectors and dashboard queries keyed on `nvidia.com/gpu.product` therefore run unchanged against real hardware on GPU Day. That is the whole reason to prefer this over hand-faking a resource.
 
-The card is not the chart default. `lab/fgo-values.yaml` overrides the topology from the shipped Tesla-K80 / 11441 MiB to a T4 at 15360 MiB, which is the card Kaggle hands out free and the one a `g4dn.xlarge` carries on GPU Day #1. Two per worker matches a Kaggle box exactly. Left at the default, every `gpu.product` selector and every VRAM sum rehearsed here would be tuned against a card the roadmap never touches, and the claim in the paragraph above would be false.
+The card is not the chart default. `lab/fgo-values.yaml` overrides the topology from the shipped Tesla-K80 / 11441 MiB to a T4 at 15360 MiB, which is the card Kaggle hands out free and the one a `g4dn.xlarge` carries on GPU Day #1. **Confirmed on real hardware 2026-08-20**: a `g4dn.xlarge` reported `Tesla T4, 7.5, 15360 MiB`, matching this file exactly, so selectors and VRAM sums rehearsed here transfer unchanged. Two per worker matches a Kaggle box exactly. Left at the default, every `gpu.product` selector and every VRAM sum rehearsed here would be tuned against a card the roadmap never touches, and the claim in the paragraph above would be false.
 
 ```bash
 kubectl get pods -n gpu-operator -o wide
