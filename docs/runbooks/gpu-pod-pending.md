@@ -95,6 +95,26 @@ kubectl delete pod gpu-smoke --ignore-not-found
 
 **Request under `requests`.** Move it to `limits`. Kubernetes does not treat extended resources as requestable-only, and there is no warning.
 
+## When Karpenter is involved, read its events specifically
+
+Measured 2026-08-21 on the kwok rung. Four different causes, and `default-scheduler` describes them almost identically. The Karpenter event is the one that names the cause:
+
+| Actual cause | `default-scheduler` | `karpenter` |
+|---|---|---|
+| NodePool `limits` exhausted | `Insufficient cpu` **and** `untolerated taint(s)` | `all available instance types exceed limits for nodepool` |
+| Missing toleration | `untolerated taint(s)` | `did not tolerate taint (taint=...)` |
+| Request exceeds every instance type | `Insufficient cpu` | `no instance type has enough resources` + full requirements |
+
+**The first row is the trap.** A NodePool limit is reported by the scheduler as insufficient capacity *and* an untolerated taint. Both are wrong. Fix the toleration and nothing changes, because tolerations were never the problem.
+
+```bash
+kubectl describe pod <pod> | sed -n '/Events:/,$p'    # read every event, not the first
+kubectl get nodepool <np> -o jsonpath='{.spec.limits} {.status.resources}{"\n"}'
+kubectl logs -n karpenter deploy/karpenter --tail=50   # or -n kube-system on the kwok rung
+```
+
+**Zero NodeClaims is not necessarily a stuck Karpenter.** If the pod could not use the node, Karpenter correctly declines to create one. Check whether a node would actually have helped before assuming the controller is broken.
+
 ## Prevention
 
 - `make lab-test` is the gate. Run it after every `lab-up`, before building anything on top. Its exit criterion is deliberately "a GPU pod schedules", not "helm reported success".

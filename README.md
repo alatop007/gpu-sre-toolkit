@@ -24,6 +24,10 @@ _Diagram is a placeholder replace as the cluster takes shape._
 make lab-up          # kind + fake-gpu-operator + kube-prometheus-stack (free)
 make lab-test        # smoke test: a pod requesting nvidia.com/gpu actually schedules
 make lab-down        # delete the kind cluster
+make karpenter-kwok  # real Karpenter, simulated nodes: NodePools and consolidation, free
+make karpenter-kwok-test   # scale-from-zero and consolidation, timed
+make gpu-kind        # real device plugin + real GPU in kind: a pod runs actual CUDA
+make gpu-kind-test   # asserts the pod computed, not just that it scheduled
 make gpu-burn        # load-test a real local GPU, no CUDA toolchain needed
 make cuda-probe      # driver vs runtime version, and forward-compat
 make kaggle-probe    # same probes on a free datacenter GPU via Kaggle (free)
@@ -44,27 +48,35 @@ Split by what it costs to run, so the tree answers "what's free?" without openin
 
 ```
 lab/              $0.  kind.yaml, fgo-values.yaml, manifests/ (the daily driver)
+lab/karpenter/    $0.  NodePool + probe for the kwok provider
+lab/gpu-kind/     $0.  real device plugin against the host GPU
 kaggle/           $0.  probe.py + metadata template: a real datacenter GPU, free
 terraform/        💰   VPC + EKS. the only thing here that bills
 scripts/               one per make target: destroy-check, set-budget, set-quota,
-                       gpu-box, gpu-box-down, gpu-burn, cuda-probe
+                       gpu-box, gpu-box-down, gpu-burn, cuda-probe, kaggle-probe,
+                       karpenter-kwok{,-test,-down}, gpu-kind{,-test,-down}
 aws/                   budget.json, budget-notifications.json (API payload templates)
 docs/                  guides, runbooks/, adr/, blog/
 ```
 
 Each script is named after the `make` target that calls it. Everything under `lab/` is free to run and free to break, which is the point.
 
-Four guides. [docs/driver-stack.md](docs/driver-stack.md) is the layer-by-layer driver reference: who provides what, every failure mode with its real error string, and measured numbers. [docs/lab.md](docs/lab.md) is the $0 kind lab. [docs/cloud.md](docs/cloud.md) is everything AWS: account setup, the Terraform component by component, what bills, and teardown. [docs/testing.md](docs/testing.md) is the free test suite.
+Four guides. [docs/driver-stack.md](docs/driver-stack.md) is the layer-by-layer driver reference: who provides what, every failure mode with its real error string, and measured numbers. [docs/lab.md](docs/lab.md) is the $0 kind lab. [docs/cloud.md](docs/cloud.md) is everything AWS: account setup, the Terraform component by component, what bills, and teardown. [docs/testing.md](docs/testing.md) is the free test suite. [docs/karpenter-kwok.md](docs/karpenter-kwok.md) runs the real Karpenter controller against simulated nodes, so NodePools and consolidation are rehearsable before they cost anything. [docs/gpu-kind.md](docs/gpu-kind.md) puts a **real** GPU into kind, so a pod requesting `nvidia.com/gpu` runs actual CUDA rather than a simulation.
 
-When something breaks, start from the symptom: [docs/runbooks/](docs/runbooks/) covers a lab that won't start, a GPU pod stuck `Pending`, missing DCGM metrics, AWS auth and quota failures, a `destroy-check` that won't go green, a driver/library version mismatch, and a GPU container that won't start while the host is fine. Each is symptoms → probable causes → diagnostics → fix → prevention.
+When something breaks, start from the symptom: [docs/runbooks/](docs/runbooks/) covers a lab that won't start, a GPU pod stuck `Pending`, missing DCGM metrics, AWS auth and quota failures, a `destroy-check` that won't go green, a driver/library version mismatch, a GPU container that won't start while the host is fine, and a node that advertises a GPU the container never receives. Each is symptoms → probable causes → diagnostics → fix → prevention.
 
-Write-up of how the lab was built and what it cost: [Week 0: a GPU-on-Kubernetes lab that bills $0](docs/blog/week-0-a-gpu-lab-that-bills-nothing.md).
+Write-ups, one per week:
+
+- [Week 0: a GPU-on-Kubernetes lab that bills $0](docs/blog/week-0-a-gpu-lab-that-bills-nothing.md)
+- [Week 1: the GPU was already broken and nobody had noticed](docs/blog/week-1-the-gpu-was-already-broken.md)
 
 ## Benchmarks
 
 | Scenario | Metric | Result |
 |---|---|---|
-| _pending_ | scale-from-zero (pod Pending → Running) | |
+| Karpenter on kwok, 0→5 pods @ 1 cpu | scale-from-zero (pod Pending → Running) | **2 to 7s** |
+| Karpenter on kwok, back to 0 | consolidation (`consolidateAfter: 10s`) | **39 to 45s** |
+| _pending_ | the same two on EKS. the gap is EC2 provisioning time, isolated | |
 
 ## Design decisions
 

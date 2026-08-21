@@ -1,0 +1,21 @@
+# the scale-from-zero probe. pause containers cost nothing to run; the cpu request
+# is what forces Karpenter to provision, so change replicas or the request to move
+# how many nodes it needs.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inflate
+spec:
+  replicas: 0
+  selector:
+    matchLabels: { app: inflate }
+  template:
+    metadata:
+      labels: { app: inflate }
+    spec:
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: pause
+          image: public.ecr.aws/eks-distro/kubernetes/pause:3.7
+          resources:
+            requests: { cpu: "1" }

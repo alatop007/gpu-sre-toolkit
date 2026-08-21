@@ -12,6 +12,7 @@ Symptom first. Find the row that matches what you're seeing, not the component y
 | `nvidia-smi` says `Driver/library version mismatch` | [driver-library-mismatch.md](driver-library-mismatch.md) |
 | GPU container will not start, but host `nvidia-smi` is fine | [cdi-spec-stale.md](cdi-spec-stale.md) |
 | `make gpu-box` fails with `InsufficientInstanceCapacity` or a quota error | [gpu-box-wont-launch.md](gpu-box-wont-launch.md) |
+| Node advertises a GPU, pod schedules, container cannot see it | [gpu-allocatable-but-unusable.md](gpu-allocatable-but-unusable.md) |
 
 Each follows the same five beats: symptoms → probable causes → diagnostics → fix → prevention.
 

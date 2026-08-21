@@ -13,3 +13,8 @@ tf.plan
 # kaggle-probe run output: regenerated on every run, and the log is tied to one
 # account's kernel. the findings belong in docs/, not the raw dumps.
 kaggle/out/
+
+# karpenter-kwok build artifacts: a clone used as a build cache, and locally
+# installed ko/yq. neither is source.
+.karpenter-src/
+.localbin/

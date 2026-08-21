@@ -1,0 +1,33 @@
+# Karpenter NodePool for the kwok provider: simulated nodes, real controller logic.
+# Mirrors the shape of the gpu-spot NodePool used on EKS in Week 2, minus the
+# cloud-specific bits (instance-family, AMI, IAM), so the parts you can get wrong
+# for free are the parts you rehearse here.
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: default
+spec:
+  template:
+    spec:
+      requirements:
+        - { key: kubernetes.io/arch, operator: In, values: ["amd64"] }
+        - { key: kubernetes.io/os, operator: In, values: ["linux"] }
+        - { key: karpenter.sh/capacity-type, operator: In, values: ["spot"] }
+      nodeClassRef:
+        name: default
+        kind: KWOKNodeClass
+        group: karpenter.kwok.sh
+      expireAfter: 720h
+  # the spend guardrail on EKS. harmless here, but rehearse hitting it: set it to
+  # 2 and scale past it, because a NodePool limit surfaces as a Pending pod and
+  # reads exactly like a taint or quota problem.
+  limits:
+    cpu: 1000
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 10s
+---
+apiVersion: karpenter.kwok.sh/v1alpha1
+kind: KWOKNodeClass
+metadata:
+  name: default

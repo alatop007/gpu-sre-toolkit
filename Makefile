@@ -1,4 +1,4 @@
-.PHONY: lab-up lab-test lab-down plan up down gpu-burn cuda-probe kaggle-probe gpu-box gpu-box-down destroy-check set-budget set-quota test lint tf-init tf-test tflint-init tf-upgrade
+.PHONY: gpu-kind gpu-kind-test gpu-kind-down karpenter-kwok karpenter-kwok-test karpenter-kwok-down lab-up lab-test lab-down plan up down gpu-burn cuda-probe kaggle-probe gpu-box gpu-box-down destroy-check set-budget set-quota test lint tf-init tf-test tflint-init tf-upgrade
 
 # GPU Day #2 needs A10G/bf16: consumed by the Karpenter NodePool in Week 2, not by the node group here
 GPU_INSTANCE_TYPE ?= g4dn.xlarge
@@ -28,6 +28,31 @@ lab-up:
 	  --set prometheus.service.type=NodePort --set prometheus.service.nodePort=30090
 	kubectl apply -f lab/manifests/dcgm-servicemonitor.yaml
 	kubectl get nodes -o custom-columns=NAME:.metadata.name,GPU:.status.capacity.'nvidia\.com/gpu'
+
+# $0 layer 4 FOR REAL: the actual nvidia-device-plugin against the host GPU, so
+# nvidia.com/gpu is allocatable and a pod requesting one runs real CUDA. separate
+# cluster from lab-up, because the fake operator claims the same resource name.
+# needs docker's default runtime to be nvidia; the script prints the sudo commands.
+gpu-kind:
+	@bash scripts/gpu-kind.sh
+
+gpu-kind-test:
+	@bash scripts/gpu-kind-test.sh
+
+gpu-kind-down:
+	@bash scripts/gpu-kind-down.sh
+
+# $0 Karpenter: real controller, real CRDs, simulated nodes. rehearses NodePool
+# shape, scheduling, limits and consolidation before any of it bills on EKS.
+# see docs/karpenter-kwok.md
+karpenter-kwok:
+	@bash scripts/karpenter-kwok.sh
+
+karpenter-kwok-test:
+	@bash scripts/karpenter-kwok-test.sh
+
+karpenter-kwok-down:
+	@bash scripts/karpenter-kwok-down.sh
 
 # the exit criterion is not "it installed", it's "a GPU pod schedules"
 lab-test:

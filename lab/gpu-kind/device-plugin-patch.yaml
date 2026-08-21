@@ -1,0 +1,50 @@
+# Strategic-merge patch over the upstream nvidia-device-plugin DaemonSet.
+#
+# Upstream assumes the container runtime already injects the driver, which is true
+# on a GPU AMI and false inside kind. These four changes let the plugin read the
+# driver straight off the node instead.
+#
+# Applied as a patch, not a fork, so `kubectl diff` shows exactly what we changed
+# and upstream stays the source of truth for everything else.
+spec:
+  template:
+    spec:
+      containers:
+        - name: nvidia-device-plugin-ctr
+          securityContext:
+            # privileged for access to /dev/nvidia*. allowPrivilegeEscalation must
+            # also be true and the capability drop cleared: upstream sets
+            # allowPrivilegeEscalation false, and the API server REJECTS the
+            # combination. kubectl rollout status then reports success against the
+            # old spec, so the patch looks applied and is not.
+            privileged: true
+            allowPrivilegeEscalation: true
+            capabilities:
+              drop: null
+          env:
+            - name: FAIL_ON_INIT_ERROR
+              value: "false"
+            # the node itself is the driver root here: 55 libs and every /dev/nvidia*
+            # node are already present, injected into the kind node by the outer
+            # docker nvidia runtime.
+            - name: NVIDIA_DRIVER_ROOT
+              value: /driver-root
+            # "auto" cannot work without the toolkit binaries in the plugin's own
+            # container, and fails with the misleading "Incompatible strategy
+            # detected auto / did you configure the NVIDIA Container Toolkit?".
+            # nvml reads the driver directly.
+            - name: DEVICE_DISCOVERY_STRATEGY
+              value: nvml
+          volumeMounts:
+            - name: device-plugin
+              mountPath: /var/lib/kubelet/device-plugins
+            - name: driver-root
+              mountPath: /driver-root
+              readOnly: true
+      volumes:
+        - name: device-plugin
+          hostPath:
+            path: /var/lib/kubelet/device-plugins
+        - name: driver-root
+          hostPath:
+            path: /

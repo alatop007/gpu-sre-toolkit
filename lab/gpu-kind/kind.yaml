@@ -1,0 +1,12 @@
+# Separate cluster from `make lab-up` on purpose. fake-gpu-operator and the real
+# nvidia-device-plugin both advertise nvidia.com/gpu, and running both means a node
+# claiming GPUs that half exist. One or the other, never both.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    # the node container needs the GPU, which it inherits from docker's default
+    # runtime being nvidia. kind has no --gpus flag.
+    extraMounts:
+      - hostPath: /dev/null
+        containerPath: /var/run/nvidia-container-devices/all
