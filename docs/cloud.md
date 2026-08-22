@@ -108,17 +108,138 @@ The saved plan is the approval. `terraform apply tf.plan` does not prompt, so ap
 
 ## The GPU Day sequence
 
+Everything before the meter is free and none of it is optional. Week 1 measured what improvising costs: 31 of 75 paid minutes went to a driver install that should never have been on the clock.
+
 ```bash
-make plan                                   # free, read it
-time make up                                # 💰 start a timer
-aws eks update-kubeconfig --region us-east-1 --name aiops-lab
-kubectl get nodes
-# ... the rehearsed work, nothing improvised ...
-make down                                   # ✂️
-make destroy-check                          # the falsifiable part
+# ---------- PRE-FLIGHT, free ----------
+aws login                      # expired twice on us mid-session
+make test                      # lint + 4 cost guardrails
+make destroy-check             # $0 baseline, expect 6/6
+make set-quota                 # G-family 8 vCPU still CASE_CLOSED?
+make plan                      # READ IT. ~88 resources, exactly one NAT gateway.
 ```
 
-`terraform -chdir=terraform output -raw kubeconfig_command` prints the update-kubeconfig line with the name and region already filled in, so nobody has to remember flag order on a paid clock.
+A saved plan is the approval, and it goes stale. If more than a day passes, re-run `make plan` rather than applying an old one against changed state.
+
+```bash
+# ---------- 💰 METER STARTS ----------
+time make up                                  # ~14 min, ~9 of it the control plane
+aws eks update-kubeconfig --region us-east-1 --name aiops-lab
+kubectl config current-context                # confirm it switched
+kubectl get nodes
+
+# Karpenter. The version is literal on purpose: it is a repo decision, and an
+# earlier version of this doc read it from a terraform output, which reads STATE.
+# After pinning the version down, the output kept emitting the old one and
+# reinstalled a broken chart twice. Keep this in step with variables.tf.
+#
+# replicas=1 and 200m: the chart defaults to 2 replicas, and a t3.large has 2 vCPU
+# with CoreDNS already on it. At the chart's production-sized requests the second
+# replica cannot fit, and Karpenter will not rescue itself because the only
+# NodePool here offers GPU instances tainted nvidia.com/gpu. One replica is a
+# working controller; two is an HA posture this cluster has no room for.
+helm upgrade -i karpenter oci://public.ecr.aws/karpenter/karpenter \
+  --version 1.7.1 -n kube-system \
+  --set settings.clusterName=aiops-lab \
+  --set "settings.interruptionQueue=$(terraform -chdir=terraform output -raw karpenter_queue_name)" \
+  --set replicas=1 \
+  --set controller.resources.requests.cpu=200m \
+  --set controller.resources.requests.memory=512Mi \
+  --wait
+
+# --wait is NOT proof. It waits for the Deployment to report ready, and chart
+# 1.8.0 created a pod that then panicked on its own startup, which helm read as a
+# rollout in progress rather than a failure. Check restarts, not just Running.
+kubectl -n kube-system get pods -l app.kubernetes.io/name=karpenter
+kubectl -n kube-system get deploy karpenter \
+  -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'   # confirm the tag
+kubectl -n kube-system logs deploy/karpenter -f &     # leave running all session
+
+# the node role is generated, so substitute it rather than hardcoding
+sed -i "s/__NODE_ROLE__/$(terraform -chdir=terraform output -raw karpenter_node_iam_role_name)/" \
+  lab/eks/ec2nodeclass.yaml
+kubectl apply -f lab/eks/ec2nodeclass.yaml
+kubectl apply -f lab/eks/nodepool-gpu-spot.yaml
+kubectl get nodepool gpu-spot -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}{"\n"}'
+
+# VERIFY THE AMI BEFORE LAUNCHING ANYTHING. `driver.enabled=false` below is only
+# correct if this resolves to an NVIDIA variant.
+kubectl get ec2nodeclass gpu -o jsonpath='{.status.amis[*].name}{"\n"}'   # expect "nvidia" in it
+
+# GPU Operator. driver.enabled=false because the AMI already ships layers 1 to 3.
+helm repo add nvidia https://nvidia.github.io/gpu-operator && helm repo update
+helm upgrade -i gpu-operator nvidia/gpu-operator -n gpu-operator --create-namespace \
+  --set driver.enabled=false --wait
+
+# ---------- THE EXIT CRITERION ----------
+t0=$(date +%s)
+kubectl apply -f lab/eks/gpu-smoke.yaml
+kubectl wait --for=condition=Ready pod/gpu-smoke --timeout=15m || kubectl describe pod gpu-smoke
+echo "scale-from-zero: $(( $(date +%s) - t0 ))s"
+kubectl logs gpu-smoke          # must print a real GPU. allocatable is NOT proof.
+```
+
+**Compare that number to kwok's 2 to 7s** from [karpenter-kwok.md](karpenter-kwok.md). The difference is EC2 provisioning plus AMI boot plus kubelet registration, isolated, and it is the number worth quoting.
+
+```bash
+# ---------- DRILLS, the same four rehearsed free ----------
+# limits exhausted / missing toleration / over-request / 2 GPUs on a 1-GPU node.
+# compare every event string against the table in karpenter-kwok.md. if they
+# match, the free rung is validated as a rehearsal tool permanently.
+
+# ---------- CONSOLIDATION ----------
+kubectl delete -f lab/eks/gpu-smoke.yaml
+time kubectl wait --for=delete nodeclaim --all --timeout=10m
+
+### Measured on GPU Day #1, 2026-08-22
+
+| | |
+|---|---|
+| scale-from-zero, pod created to Ready | **91s** (kwok: 2 to 7s) |
+| instance provisioned | `g4dn.xlarge` **spot**, us-east-1b |
+| card | Tesla T4, cc 7.5, **15360 MiB**, driver 580.178.04 |
+| session cost | ~$0.37 |
+
+15360 MiB matches `lab/fgo-values.yaml` exactly, so the kind lab has been
+simulating the right card since Week 0. Spot had capacity this time; five days
+earlier every AZ in the region refused g4dn at any price.
+
+**Four things went wrong, none of them the infrastructure.** All four were the
+install layer, and all four are now fixed in this doc:
+
+1. **Chart 1.8.0 does not start.** It renders an empty feature gate and the
+   controller panics: `invalid value of StaticCapacity: , strconv.ParseBool`. The
+   chart exposes no `featureGates` key, so no `--set` fixes it. Pinned to 1.7.1.
+2. **`--wait` did not catch it.** The pod was created and then panicked on its own
+   startup, which helm read as a rollout in progress. Check the image tag and the
+   restart count, never just `Running`.
+3. **A terraform output went stale.** `karpenter_helm_command` baked the chart
+   version into state, and `terraform output` reads state, not your files. After
+   pinning the version down it kept emitting the broken one and reinstalled it
+   twice. The output is gone; see the comment in `outputs.tf`.
+4. **The chart wants 2 replicas at production-sized requests.** A `t3.large` has
+   2 vCPU with CoreDNS already on it, so the second never schedules, and Karpenter
+   cannot rescue itself because the only NodePool offers GPU instances tainted
+   `nvidia.com/gpu`. Now `replicas=1` and `200m`.
+
+**And the teardown gap.** "Teardown done" turned out to mean the NodePool was
+deleted but `make down` had not completed: the EKS cluster, a `t3.large`, the NAT
+gateway, 2 volumes and an EIP were all still billing. `make destroy-check` caught
+it in one command. **Never take teardown on trust, including your own.**
+
+# ---------- ✂️ TEARDOWN, in this order ----------
+helm uninstall gpu-operator -n gpu-operator
+kubectl delete -f lab/eks/nodepool-gpu-spot.yaml
+kubectl wait --for=delete nodeclaim --all --timeout=10m    # WAIT for the nodes to go
+make down
+make destroy-check                                         # must be 6/6
+```
+
+**Delete the NodePool and wait for the NodeClaims before `make down`.** Terraform does not know about Karpenter-created instances, so `destroy` can hang on a VPC that still has nodes in it, or leave them running. That is the single most likely way this session bills overnight.
+
+`terraform -chdir=terraform output -raw kubeconfig_command` prints the update-kubeconfig line with the name and region filled in, so nobody has to remember flag order on a paid clock.
+
+---
 
 ---
 

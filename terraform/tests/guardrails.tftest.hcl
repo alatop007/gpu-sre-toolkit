@@ -89,3 +89,26 @@ run "karpenter_can_discover_the_network" {
     error_message = "private subnets are missing karpenter.sh/discovery=${var.name}; Week 2's NodePool will not find them"
   }
 }
+
+run "karpenter_matches_the_manifests_and_the_helm_install" {
+  command = plan
+
+  # Two couplings that break silently and are both knowable without applying.
+  #
+  # v21 switched Karpenter from IRSA to EKS Pod Identity, and the association
+  # targets a namespace. If this drifts from where helm installs the controller,
+  # the controller runs with no permissions and every NodeClaim fails to launch
+  # with an IAM error, on the meter, an hour into the session.
+  assert {
+    condition     = module.karpenter.namespace == "kube-system"
+    error_message = "Karpenter pod identity namespace is '${module.karpenter.namespace}', but the helm install and outputs.tf both target kube-system"
+  }
+
+  # lab/eks/*.yaml use karpenter.sh/v1 and karpenter.k8s.aws/v1. Those APIs did
+  # not exist before chart v1, so pinning the chart below v1 makes every manifest
+  # in that directory unappliable.
+  assert {
+    condition     = startswith(var.karpenter_version, "1.")
+    error_message = "karpenter_version is '${var.karpenter_version}'; lab/eks manifests use the v1 APIs and need a 1.x chart"
+  }
+}

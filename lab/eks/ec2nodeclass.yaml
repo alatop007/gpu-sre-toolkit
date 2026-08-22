@@ -1,0 +1,48 @@
+# The EKS half of Karpenter. lab/karpenter/nodepool.yaml is the kwok rehearsal and
+# references KWOKNodeClass; this is the real one and they are not interchangeable.
+#
+# ROLE must match `terraform output karpenter_node_iam_role_name`. Left as a
+# placeholder on purpose: hardcoding it makes the file wrong on a rebuild, and a
+# wrong role fails at node launch with an opaque permissions error.
+#   sed -i "s/Karpenter-aiops-lab-9037e4ee25cdd114198c8a2704/$(terraform -chdir=terraform output -raw karpenter_node_iam_role_name)/" lab/eks/ec2nodeclass.yaml
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  name: gpu
+spec:
+  role: Karpenter-aiops-lab-9037e4ee25cdd114198c8a2704
+
+  # discovery by tag, which is why terraform tags both the private subnets and the
+  # node security group with karpenter.sh/discovery. `terraform test` asserts the
+  # subnet tag exists: without it Karpenter finds no subnets and the symptom is a
+  # Pending pod, which reads like a scheduling bug.
+  subnetSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: aiops-lab
+  securityGroupSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: aiops-lab
+
+  # THE FIELD MOST LIKELY TO BE WRONG. al2023@latest resolves per instance type,
+  # and for GPU families it should select the NVIDIA variant, which is what makes
+  # `driver.enabled=false` on the GPU Operator correct: the AMI already ships
+  # layers 1 to 3. Verify rather than trust, before launching anything expensive:
+  #   kubectl get ec2nodeclass gpu -o jsonpath='{.status.amis}' | jq
+  # Expect an AMI whose name contains "nvidia". If it does not, pin explicitly:
+  #   amiSelectorTerms: [{ name: "amazon-eks-node-al2023-x86_64-nvidia-*" }]
+  amiSelectorTerms:
+    - alias: al2023@latest
+
+  # 8 GB is the AL2023 default and a CUDA image will not fit. Week 1 measured a
+  # driver install plus two CUDA images filling a small root and failing somewhere
+  # unhelpful with the meter running.
+  blockDeviceMappings:
+    - deviceName: /dev/xvda
+      ebs:
+        volumeSize: 80Gi
+        volumeType: gp3
+        deleteOnTermination: true
+
+  tags:
+    Project: gpu-sre-toolkit
+    ManagedBy: karpenter

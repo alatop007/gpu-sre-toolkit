@@ -84,6 +84,53 @@ Two behaviours worth knowing, both observed:
 - **Karpenter will not provision a node it knows the pod cannot use.** The missing-toleration drill produced **0 NodeClaims**. It is not stuck; it has correctly decided a node would not help.
 - **`limits` is a spend guardrail that fails closed.** With `limits.cpu: 2` it provisioned one node, used 1100m, and refused to launch a second. On EKS that is the difference between a runaway Deployment costing you a node and costing you twenty.
 
+### Validated against real EKS, and one place it lies
+
+Run on a live EKS cluster 2026-08-22 and compared drill for drill.
+
+**Two of three matched word for word.** The NodePool-limit drill produced the
+identical pair of events, scheduler blaming capacity *and* an untolerated taint,
+Karpenter naming the limit. The over-request drill produced the identical
+`no instance type has enough resources` plus the requirements dump. For those,
+this rung is a faithful rehearsal and you can trust what you learn here.
+
+**The toleration drill diverges, and it diverges in the expensive direction.**
+
+| | kwok | real EKS |
+|---|---|---|
+| Karpenter event | `did not tolerate taint (taint=nvidia.com/gpu:NoSchedule)` | `Nominated: Pod should schedule on nodeclaim/gpu-spot-r4w8t` |
+| NodeClaims created | **0** | **1, a real g4dn.xlarge** |
+| Cost of the mistake | nothing | a GPU node that launches, cannot be used, and does not clean up promptly |
+
+On kwok, Karpenter declines to provision a node the pod could not use, and the
+lesson reads as "it is smart enough not to waste a node." On EKS it launched one
+anyway, which then sat idle because the pod could not tolerate its taint.
+
+**So the rehearsal understates the consequence of a toleration bug.** Practise the
+diagnosis here, but do not conclude the mistake is free. On a real cluster it is a
+GPU instance on the bill, and during teardown that node kept being replaced until
+the NodePool itself was deleted. Delete the NodePool first, then wait for the
+NodeClaims, then destroy.
+
+### Scale-from-zero, both rungs
+
+| | kwok | real EKS |
+|---|---|---|
+| 0 to Ready | **2 to 7s** | **91s** |
+| what is included | scheduling and NodeClaim lifecycle | the same, plus EC2 launch, AMI boot, kubelet registration, device plugin |
+
+Roughly **85 seconds** of the 91 is the part kwok removes. That is the honest
+answer to "how fast does scale-from-zero take", and separating the two is worth
+more than either figure: the 6s is yours to optimise, the 85s is not.
+
+Measure it from the API, not a shell variable. A `t0=$(date +%s)` set earlier in
+the session reported 1054s, seventeen minutes of it unrelated setup:
+
+```bash
+kubectl get pod gpu-smoke -o jsonpath='{.metadata.creationTimestamp}{"\n"}'
+kubectl get pod gpu-smoke -o jsonpath='{range .status.conditions[?(@.type=="Ready")]}{.lastTransitionTime}{"\n"}{end}'
+```
+
 ### Taint the control-plane or your drills lie
 
 kind's control-plane is schedulable. The first attempt at the toleration drill "passed" with both pods **Running and 0 NodeClaims**, because they quietly landed on the control-plane and Karpenter was never involved. The drill tested nothing and looked fine.

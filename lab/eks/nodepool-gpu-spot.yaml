@@ -1,0 +1,43 @@
+# Mirrors lab/karpenter/nodepool.yaml so the diff between the free rehearsal and
+# the paid run is small and readable. What changes: EC2NodeClass instead of
+# KWOKNodeClass, real instance families, and a GPU limit that is a spend guardrail.
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: gpu-spot
+spec:
+  template:
+    metadata:
+      labels:
+        workload: gpu
+    spec:
+      requirements:
+        - key: karpenter.k8s.aws/instance-family
+          operator: In
+          values: ["g4dn", "g5", "g6"]     # g4dn is the cheapest T4. GPU Day #2 drops it for A10G/bf16
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["spot", "on-demand"]    # spot first, on-demand fallback. Week 1: spot had NO capacity in any AZ
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["amd64"]
+      # every GPU node carries this taint so CPU workloads cannot drift onto a
+      # $0.526/hr instance. the pod in gpu-smoke.yaml has the matching toleration.
+      taints:
+        - key: nvidia.com/gpu
+          effect: NoSchedule
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: gpu
+      expireAfter: 4h                      # nothing here should outlive a session
+
+  # THE SPEND GUARDRAIL. Measured on kwok: limits fail closed, and the symptom is
+  # a Pending pod whose scheduler event blames capacity AND an untolerated taint,
+  # both wrong. Only the karpenter event says "exceed limits for nodepool".
+  limits:
+    nvidia.com/gpu: 4
+
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 60s

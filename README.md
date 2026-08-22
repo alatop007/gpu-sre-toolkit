@@ -69,6 +69,7 @@ Write-ups, one per week:
 
 - [Week 0: a GPU-on-Kubernetes lab that bills $0](docs/blog/week-0-a-gpu-lab-that-bills-nothing.md)
 - [Week 1: the GPU was already broken and nobody had noticed](docs/blog/week-1-the-gpu-was-already-broken.md)
+- [Week 2: ninety-one seconds, and the four things that broke first](docs/blog/week-2-ninety-one-seconds.md)
 
 ## Benchmarks
 
@@ -76,7 +77,8 @@ Write-ups, one per week:
 |---|---|---|
 | Karpenter on kwok, 0→5 pods @ 1 cpu | scale-from-zero (pod Pending → Running) | **2 to 7s** |
 | Karpenter on kwok, back to 0 | consolidation (`consolidateAfter: 10s`) | **39 to 45s** |
-| _pending_ | the same two on EKS. the gap is EC2 provisioning time, isolated | |
+| **Karpenter on EKS**, g4dn.xlarge spot | **scale-from-zero, real T4** | **91s** |
+| the gap between them | EC2 launch + AMI boot + kubelet + device plugin | **~85s** |
 
 ## Design decisions
 

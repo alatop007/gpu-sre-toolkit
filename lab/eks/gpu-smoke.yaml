@@ -1,0 +1,25 @@
+# The exit criterion in one object: time from apply to Ready is scale-from-zero.
+# Asserts the GPU is USABLE, not merely allocatable. See
+# docs/runbooks/gpu-allocatable-but-unusable.md for why that distinction matters.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-smoke
+spec:
+  restartPolicy: Never
+  # without this the pod will not tolerate the NodePool taint, Karpenter declines
+  # to provision (correctly, a node would not help), and you get 0 NodeClaims.
+  tolerations:
+    - key: nvidia.com/gpu
+      effect: NoSchedule
+      operator: Exists
+  containers:
+    - name: cuda
+      image: nvidia/cuda:12.4.0-base-ubuntu22.04
+      command:
+        - sh
+        - -c
+        - "nvidia-smi -L && nvidia-smi --query-gpu=name,compute_cap,memory.total,driver_version --format=csv,noheader"
+      resources:
+        limits:
+          nvidia.com/gpu: 1
