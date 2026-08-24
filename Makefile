@@ -1,4 +1,4 @@
-.PHONY: gpu-kind gpu-kind-test gpu-kind-timeslice gpu-kind-down karpenter-kwok karpenter-kwok-test karpenter-kwok-down lab-up lab-test lab-down plan up down gpu-burn cuda-probe kaggle-probe gpu-box gpu-box-down destroy-check set-budget set-quota test lint tf-init tf-test tflint-init tf-upgrade
+.PHONY: gpu-mps gpu-kind gpu-kind-test gpu-kind-timeslice gpu-kind-down karpenter-kwok karpenter-kwok-test karpenter-kwok-down lab-up lab-test lab-down plan up down gpu-burn cuda-probe kaggle-probe gpu-box gpu-box-down destroy-check set-budget set-quota test lint tf-init tf-test tflint-init tf-upgrade
 
 # GPU Day #2 needs A10G/bf16: consumed by the Karpenter NodePool in Week 2, not by the node group here
 GPU_INSTANCE_TYPE ?= g4dn.xlarge
@@ -90,6 +90,12 @@ down:
 # device plugin and nothing below it, so neither of these works there.
 gpu-burn:
 	@python3 scripts/gpu-burn.py $(BURN_SECONDS)
+
+# $0, needs a real local GPU. MPS against plain time-slicing on the same kernel.
+# MPS_BLOCKS controls whether one process can fill the SMs, which is the whole
+# variable: small kernel and MPS scales, saturating kernel and it does nothing.
+gpu-mps:
+	@bash scripts/gpu-mps.sh
 
 # $0 on Kaggle's free tier (30 GPU-hrs/week). pushes a PRIVATE kernel to your
 # account, runs it on a real datacenter card, and prints the diff block. no Docker

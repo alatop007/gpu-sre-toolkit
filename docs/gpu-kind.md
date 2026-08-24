@@ -112,6 +112,91 @@ Two details worth pulling out of that run:
   context costs VRAM before it allocates anything, so four contexts on a 2 GB card
   eat a real fraction of it.
 
+## MPS: the option between time-slicing and MIG
+
+```bash
+make gpu-mps                                   # small kernel, MPS scales
+MPS_BLOCKS=256 make gpu-mps                    # saturating kernel, it does not
+```
+
+Time-slicing lets processes **take turns**. MPS lets their kernels **run at the
+same time**. Whether that helps depends entirely on whether one process can fill
+the GPU, and the target measures both cases.
+
+### Measured on a 14-SM MX450, 4 clients, 8s each
+
+Small kernel, 2 blocks, so one process cannot fill the card:
+
+| | launches | vs one client |
+|---|---|---|
+| 1 client alone | 4823 | reference |
+| 4 clients, time-sliced | 4727 | **0.98x** |
+| 4 clients, MPS | 19257 | **3.99x** |
+
+**Four time-sliced clients achieved the throughput of one.** The driver interleaved
+their contexts; it never ran them together. MPS scaled to essentially 4x, because
+a 2-block kernel leaves 12 of 14 SMs idle and separate CUDA contexts cannot share
+them.
+
+Now the same test with a 256-block kernel that saturates the card:
+
+| | launches | vs one client |
+|---|---|---|
+| 1 client alone | 1138 | reference |
+| 4 clients, time-sliced | 1076 | 0.95x |
+| 4 clients, MPS | 1171 | **1.03x** |
+
+**MPS bought 9%, not 300%.** That is not MPS failing. It is MPS having nothing left
+to exploit, and it is the most useful thing to understand about it: *MPS converts
+idle SMs into throughput, so if you have none, it converts nothing.*
+
+Run both before believing either. A benchmark showing MPS is transformative and a
+benchmark showing it is pointless are the same benchmark at different kernel
+sizes, which is exactly how vendor numbers get chosen.
+
+### What MPS does and does not fix
+
+It shares the **compute** better. It does **not** fix what time-slicing gets wrong:
+
+- **No memory isolation by default.** Same failure as the time-slicing OOM above.
+  Volta and later do support `CUDA_MPS_PINNED_DEVICE_MEM_LIMIT` per client, which
+  is the one real isolation knob short of MIG, but it is opt-in and off by default.
+- **No fault isolation.** Worse in one respect: pre-Volta a client crash could take
+  the MPS server down with it. Volta and later give each client its own address
+  space, so this card (cc 7.5) is on the good side of that line.
+- **It is global to the GPU.** The daemon changes scheduling for every CUDA process
+  on the host, not just yours. The script always stops it on exit, including on
+  Ctrl-C, and you should treat leaving one running as a bug.
+
+`CUDA_MPS_ACTIVE_THREAD_PERCENTAGE` caps the SM fraction a client may use, which is
+the closest thing to a compute quota without MIG.
+
+### Checking whether MPS is running, without fooling yourself
+
+```bash
+echo get_server_list | nvidia-cuda-mps-control
+```
+
+`Cannot find MPS control daemon process` means it is off.
+
+**Do not use `pgrep -f nvidia-cuda-mps` for this.** `-f` matches the whole command
+line, so it matches the shell running the check and reports a daemon that is not
+there. It caught me doing exactly that while verifying this script had cleaned up:
+the daemon was already stopped and the check said otherwise. Ask the daemon; do not
+grep for it.
+
+### So which one
+
+| | Partitions | Isolation | Needs | Good for |
+|---|---|---|---|---|
+| **Time-slicing** | time | none | any GPU, a ConfigMap | many tiny bursty pods, dev clusters |
+| **MPS** | time + concurrent kernels | none by default | any GPU, a daemon | several small kernels that individually cannot fill the card |
+| **MIG** | memory **and** SMs | hardware | A100/H100 | multi-tenant production, untrusted neighbours |
+
+The honest summary: **time-slicing buys utilisation, MPS buys throughput, only MIG
+buys isolation.** If what you actually need is one tenant not hurting another, the
+first two are the wrong tool no matter how good the numbers look.
+
 ### When to reach for which
 
 | | Partitions | Isolation | Needs |
