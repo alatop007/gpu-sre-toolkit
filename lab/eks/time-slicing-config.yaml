@@ -1,0 +1,26 @@
+# Time-slicing on EKS, where the GPU Operator owns the device plugin rather than
+# you patching a DaemonSet by hand (which is what lab/gpu-kind/ does).
+#
+# Same lesson, different wiring. The ConfigMap lives in the gpu-operator namespace
+# and the operator is TOLD about it via helm values; it is not picked up merely by
+# existing. See docs/cloud.md for the two lines that matter.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: time-slicing-config
+  namespace: gpu-operator
+data:
+  # keyed "any" so it applies to every GPU node. Per-node configs are possible by
+  # adding more keys and labelling nodes nvidia.com/device-plugin.config=<key>,
+  # which is how you would give a g5 a different replica count from a g4dn.
+  any: |-
+    version: v1
+    flags:
+      migStrategy: none
+    sharing:
+      timeSlicing:
+        renameByDefault: false
+        failRequestsGreaterThanOne: false
+        resources:
+          - name: nvidia.com/gpu
+            replicas: 4

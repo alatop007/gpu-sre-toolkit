@@ -1,0 +1,60 @@
+# The memory failure, sized for a T4 to match the laptop's oversubscription.
+#
+#   laptop: 4 x 700 MiB on 2048 MiB   = 137% of the card
+#   T4:     4 x 5300 MiB on 15360 MiB = 138% of the card
+#
+# Same ratio on purpose, so the result is comparable rather than merely similar.
+#
+# python3 is installed at container start rather than baked into an image. On kind
+# the allocator image was side-loaded with `kind load docker-image`; EKS has no
+# equivalent without a registry, and an apt-get is cheaper than standing one up for
+# one job. It costs about 20s per pod, on a node that already exists.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: timeslice-oom
+spec:
+  completions: 4
+  parallelism: 4
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      tolerations:
+        - key: nvidia.com/gpu
+          effect: NoSchedule
+          operator: Exists
+      containers:
+        - name: hog
+          image: nvidia/cuda:12.4.0-base-ubuntu22.04
+          env:
+            - name: ALLOC_MB
+              value: "5300"
+          command: ["bash","-c"]
+          args:
+            - |
+              apt-get update -qq >/dev/null 2>&1
+              apt-get install -y -qq python3 >/dev/null 2>&1
+              python3 - <<'PY'
+              import ctypes, os, time
+              MB = int(os.environ.get("ALLOC_MB", "5300"))
+              cuda = ctypes.CDLL("libcuda.so.1")
+              cuda.cuInit(0)
+              dev = ctypes.c_int(); cuda.cuDeviceGet(ctypes.byref(dev), 0)
+              ctx = ctypes.c_void_p(); cuda.cuCtxCreate_v2(ctypes.byref(ctx), 0, dev)
+              free_, total = ctypes.c_size_t(), ctypes.c_size_t()
+              cuda.cuMemGetInfo_v2(ctypes.byref(free_), ctypes.byref(total))
+              print(f"before: free {free_.value//1024//1024} MiB of {total.value//1024//1024} MiB", flush=True)
+              p = ctypes.c_void_p()
+              rc = cuda.cuMemAlloc_v2(ctypes.byref(p), MB * 1024 * 1024)
+              if rc != 0:
+                  s = ctypes.c_char_p(); cuda.cuGetErrorString(rc, ctypes.byref(s))
+                  print(f"ALLOC {MB} MiB FAILED: rc={rc} {s.value.decode()}", flush=True)
+                  raise SystemExit(1)
+              cuda.cuMemGetInfo_v2(ctypes.byref(free_), ctypes.byref(total))
+              print(f"ALLOC {MB} MiB OK, free now {free_.value//1024//1024} MiB", flush=True)
+              time.sleep(45)
+              PY
+          resources:
+            limits:
+              nvidia.com/gpu: 1

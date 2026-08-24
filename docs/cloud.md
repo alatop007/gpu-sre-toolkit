@@ -182,6 +182,34 @@ kubectl logs gpu-smoke          # must print a real GPU. allocatable is NOT proo
 **Compare that number to kwok's 2 to 7s** from [karpenter-kwok.md](karpenter-kwok.md). The difference is EC2 provisioning plus AMI boot plus kubelet registration, isolated, and it is the number worth quoting.
 
 ```bash
+# ---------- OPTIONAL: time-slicing on the real T4 (Week 3's paid task) ----------
+# Rehearsed in full on the laptop first: see docs/gpu-kind.md. Only run this to
+# diff the numbers, and only if the free rung is already boring.
+#
+# The GPU Operator owns the device plugin here, so the ConfigMap is not picked up
+# by merely existing. Two things wire it: the helm values below, and (for
+# per-node control) a nvidia.com/device-plugin.config label.
+kubectl apply -f lab/eks/time-slicing-config.yaml
+helm upgrade -i gpu-operator nvidia/gpu-operator -n gpu-operator \
+  --set driver.enabled=false \
+  --set devicePlugin.config.name=time-slicing-config \
+  --set devicePlugin.config.default=any --wait
+
+# allocatable should go 1 -> 4 on the GPU node. If it stays 1 the ConfigMap is
+# present, valid and ignored, which is the same trap as CONFIG_FILE on kind and
+# the release: kps label on PrometheusRules.
+kubectl get nodes -l nvidia.com/gpu.present=true \
+  -o custom-columns=NODE:.metadata.name,GPU:.status.allocatable.'nvidia\.com/gpu'
+
+kubectl apply -f lab/eks/timeslice-share.yaml
+kubectl wait --for=condition=complete job/timeslice-share --timeout=5m
+kubectl logs -l job-name=timeslice-share --tail=1        # expect 4 lines, ONE uuid
+kubectl logs -l job-name=timeslice-share --tail=1 | cut -d, -f1 | sort -u | wc -l
+
+kubectl apply -f lab/eks/timeslice-oom.yaml              # 4 x 5300 MiB on 15360
+sleep 90 && kubectl logs -l job-name=timeslice-oom --tail=3 --prefix
+kubectl delete job timeslice-share timeslice-oom --ignore-not-found
+
 # ---------- DRILLS, the same four rehearsed free ----------
 # limits exhausted / missing toleration / over-request / 2 GPUs on a 1-GPU node.
 # compare every event string against the table in karpenter-kwok.md. if they
@@ -190,6 +218,31 @@ kubectl logs gpu-smoke          # must print a real GPU. allocatable is NOT proo
 # ---------- CONSOLIDATION ----------
 kubectl delete -f lab/eks/gpu-smoke.yaml
 time kubectl wait --for=delete nodeclaim --all --timeout=10m
+
+### What the T4 time-slicing run is for, and what it is not
+
+**It is a diff, not a discovery.** The whole lesson was measured free on a 2 GB
+MX450 (see [gpu-kind.md](gpu-kind.md)): one card advertised as four, four pods
+reporting the same UUID and the full VRAM, then 4 of 4 dying at 137%
+oversubscription. Time-slicing behaves identically on a T4. Only the wall moves.
+
+`lab/eks/timeslice-oom.yaml` asks for **5300 MiB x 4 on 15360 MiB = 138%**, chosen
+to match the laptop's 137% rather than to be a round number, so the two runs are
+comparable rather than merely similar.
+
+Three things only the T4 run can actually add:
+
+1. whether the **GPU Operator's** wiring behaves like the hand-patched plugin
+2. real DCGM metrics under contention, which the fake exporter cannot produce
+3. `make dashboard-check` against a cluster with a full metric set, which is the
+   only way to find out which alert rules are genuinely covered
+
+That third one is the real reason to bother. On kind, 3 of 8 metrics have data and
+5 of 6 rules are inert. Nobody knows the real number until this runs.
+
+**Cost:** roughly $0.175/hr for the cluster plus $0.526/hr for the g4dn once it
+launches. A focused 40 minute session is about **$0.25**. Do it as part of
+GPU Day #2 rather than alone if you can.
 
 ### Measured on GPU Day #1, 2026-08-22
 

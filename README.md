@@ -75,6 +75,7 @@ Write-ups, one per week:
 - [Week 0: a GPU-on-Kubernetes lab that bills $0](docs/blog/week-0-a-gpu-lab-that-bills-nothing.md)
 - [Week 1: the GPU was already broken and nobody had noticed](docs/blog/week-1-the-gpu-was-already-broken.md)
 - [Week 2: ninety-one seconds, and the four things that broke first](docs/blog/week-2-ninety-one-seconds.md)
+- [Week 3: sharing a GPU, and the alerts that quietly do nothing](docs/blog/week-3-alerts-that-quietly-do-nothing.md)
 
 ## Benchmarks
 
@@ -84,6 +85,10 @@ Write-ups, one per week:
 | Karpenter on kwok, back to 0 | consolidation (`consolidateAfter: 10s`) | **39 to 45s** |
 | **Karpenter on EKS**, g4dn.xlarge spot | **scale-from-zero, real T4** | **91s** |
 | the gap between them | EC2 launch + AMI boot + kubelet + device plugin | **~85s** |
+| Time-slicing, 4 pods @ 700 MiB on a 2048 MiB card | pods surviving | **0 of 4** |
+| MPS, 4 clients, 2-block kernel (14 SMs) | throughput vs 1 client | **3.99x** (time-sliced: 0.98x) |
+| MPS, 4 clients, 256-block saturating kernel | throughput vs 1 client | **1.03x** |
+| Alert metric coverage on the kind lab | DCGM metrics with data | **3 of 8**, so 5 of 6 rules inert |
 
 ## Design decisions
 

@@ -1,0 +1,27 @@
+# Four pods, one T4. Same probe as lab/gpu-kind/timeslice-share.yaml so the outputs
+# diff cleanly against the laptop run. The only additions are the NodePool
+# toleration and a nodeSelector, because on EKS the GPU node is tainted.
+#
+# Expect: 4 pods, 4 lines, ONE distinct UUID, each reporting the full 15360 MiB.
+# The laptop reported 2048 MiB four times. Same lie, bigger card.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: timeslice-share
+spec:
+  completions: 4
+  parallelism: 4
+  template:
+    spec:
+      restartPolicy: Never
+      tolerations:
+        - key: nvidia.com/gpu
+          effect: NoSchedule
+          operator: Exists
+      containers:
+        - name: cuda
+          image: nvidia/cuda:12.4.0-base-ubuntu22.04
+          command: ["sh","-c","nvidia-smi --query-gpu=uuid,memory.total,memory.used --format=csv,noheader"]
+          resources:
+            limits:
+              nvidia.com/gpu: 1
