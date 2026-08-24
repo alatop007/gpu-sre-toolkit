@@ -87,3 +87,38 @@ spec:
           annotations:
             summary: "GPU {{ $labels.gpu }} allocated but idle for 30m"
             description: "A g4dn.xlarge bills $0.526/hr whether or not it computes. Check whether the pod holding it is finished or wedged."
+
+    # Added Week 4, after a chaos drill: deleting the dcgm-exporter DaemonSet left
+    # all six rules above loaded, healthy and evaluating against nothing. Zero
+    # alerts fired while the entire GPU fleet was unobservable. Every rule above is
+    # a statement about a metric that exists; none of them says the metric must.
+    - name: gpu.meta
+      rules:
+        # Case 1: the target is still registered but scrapes fail (pod crashlooping,
+        # OOMKilled, port wrong). `up` exists and is 0, so a plain comparison works.
+        # 15m clears a DaemonSet rollout, which measured ~40s to heal, and a node
+        # reboot. Anything shorter pages on routine restarts and gets muted.
+        - alert: DCGMExporterDown
+          expr: up{job="nvidia-dcgm-exporter"} == 0
+          for: 15m
+          labels: { severity: critical }
+          annotations:
+            summary: "dcgm-exporter down on {{ $labels.instance }}"
+            description: "GPU metrics from this instance are stale. Every other GPU alert is blind here until it returns."
+
+        # Case 2: the targets are GONE, not failing. DaemonSet deleted, ServiceMonitor
+        # removed, namespace dropped, label selector typo'd. Measured 2026-08-24 with
+        # the DaemonSet deleted:
+        #   up{job="nvidia-dcgm-exporter"} == 0   -> EMPTY, never fires
+        #   sum(up{job="nvidia-dcgm-exporter"}) == 0 -> EMPTY, never fires
+        #   absent(up{job="nvidia-dcgm-exporter"})   -> 1
+        # An empty vector is not zero. sum() over no series returns no series, so the
+        # obvious version of this rule is itself silently broken. absent() is the only
+        # form that fires, and it is why this is two rules rather than one.
+        - alert: GPUMonitoringBlind
+          expr: absent(up{job="nvidia-dcgm-exporter"})
+          for: 10m
+          labels: { severity: critical }
+          annotations:
+            summary: "No dcgm-exporter targets exist at all"
+            description: "Prometheus has no GPU exporter to scrape, so every GPU alert is inert and the dashboards are empty. Check the DaemonSet, the ServiceMonitor and its label selector."

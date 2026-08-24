@@ -72,8 +72,49 @@ kubectl apply -f lab/manifests/dcgm-servicemonitor.yaml
 
 **Exporter not running.** Treat it as a scheduling problem and use [gpu-pod-pending.md](gpu-pod-pending.md). The exporter is a DaemonSet on the same labeled workers, so it fails for the same reasons the smoke pod does.
 
+## When this failure is silent, which is most of the time
+
+Measured in the Week 4 chaos drill (`docs/chaos-findings.md`): deleting the
+dcgm-exporter DaemonSet left all six GPU alert rules loaded, `health=ok` and
+evaluating against zero data, with **nothing firing**.
+
+```
+GPUXidError           state=inactive  health=ok
+GPUThermalThrottling  state=inactive  health=ok
+...
+DCGM series available: 0
+firing alerts, GPU-related: 0
+```
+
+Every rule was a statement about a metric that exists. None said the metric *must*.
+So the symptom at the top of this runbook, empty panels, is the lucky version: someone
+looked. The unlucky version is nobody looking and the alerting reporting itself green.
+
+Two rules now cover it, in `lab/monitoring/gpu-alerts.yaml` under `gpu.meta`, and they
+are two rather than one for a reason:
+
+| expression | targets gone | fires? |
+|---|---|---|
+| `up{job="nvidia-dcgm-exporter"} == 0` | EMPTY | no |
+| `sum(up{job="nvidia-dcgm-exporter"}) == 0` | EMPTY | no |
+| `absent(up{job="nvidia-dcgm-exporter"})` | `1` | **yes** |
+
+**An empty vector is not zero.** `sum()` over no series returns no series, so the rule
+most people write for "the exporter is down" is inert in exactly the case it was
+written for. `DCGMExporterDown` (`up == 0`, `for: 15m`) catches a registered target
+that fails to scrape; `GPUMonitoringBlind` (`absent(up)`, `for: 10m`) catches targets
+that no longer exist at all.
+
+If you are debugging missing metrics and neither rule fired, check that they loaded:
+
+```bash
+curl -s localhost:9090/api/v1/rules | jq -r '.data.groups[]|select(.name=="gpu.meta").rules[]|"\(.name) \(.state)"'
+```
+
 ## Prevention
 
+- Alert on the absence of the exporter, not only on what it reports. Six healthy rules
+  over no data is the failure this runbook exists for, and it looks like health.
 - Assert the series count, don't eyeball a dashboard. Four is the number. An empty panel and a broken panel look identical.
 - Keep the chart pinned. `KPS_VERSION` and `FGO_VERSION` are in the Makefile precisely because this wiring depends on names the charts choose.
 - When you add another exporter, copy `release: kps` along with it. It is the single most common reason a ServiceMonitor does nothing.

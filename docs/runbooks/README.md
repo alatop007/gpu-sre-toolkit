@@ -13,12 +13,21 @@ Symptom first. Find the row that matches what you're seeing, not the component y
 | GPU container will not start, but host `nvidia-smi` is fine | [cdi-spec-stale.md](cdi-spec-stale.md) |
 | `make gpu-box` fails with `InsufficientInstanceCapacity` or a quota error | [gpu-box-wont-launch.md](gpu-box-wont-launch.md) |
 | Node advertises a GPU, pod schedules, container cannot see it | [gpu-allocatable-but-unusable.md](gpu-allocatable-but-unusable.md) |
+| `Xid` in dmesg, or `GPUXidError` fired | [xid-triage.md](xid-triage.md) |
+| Node `NotReady`, cordoned, or advertising GPUs nothing can use | [gpu-node-notready.md](gpu-node-notready.md) |
+| "It OOMed": CUDA out of memory, or exit code 137 | [cuda-oom-vs-host-oom.md](cuda-oom-vs-host-oom.md) |
+| Spot node reclaimed, or no GPU capacity ever arrives | [spot-interruption-gpu-workload.md](spot-interruption-gpu-workload.md) |
 
 Each follows the same five beats: symptoms → probable causes → diagnostics → fix → prevention.
 
 Two conventions worth knowing before you use any of them.
 
-**The last two runbooks are host-level, not kind.** They cover the driver stack on a machine with a real NVIDIA GPU, which is where layers 1 to 3 live. The kind lab fakes layer 4 and cannot produce either symptom.
+**One runbook is not proven on hardware.** [xid-triage.md](xid-triage.md) is written
+from the NVIDIA Xid reference and the Week 3 alert rules. No free environment emits a
+real Xid, so the numbers table is documentation rather than measurement, and it says so
+at the top. Everything else here was reproduced, most of it at $0.
+
+**Two runbooks are host-level, not kind.** They cover the driver stack on a machine with a real NVIDIA GPU, which is where layers 1 to 3 live. The kind lab fakes layer 4 and cannot produce either symptom.
 
 **Everything else here is the $0 kind lab unless a step is marked 💰.** You can run the diagnostics as often as you like. The only runbook that touches billable resources is `destroy-check-fails.md`, and its whole job is to make things stop billing.
 

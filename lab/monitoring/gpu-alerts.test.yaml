@@ -165,3 +165,65 @@ tests:
       - eval_time: 65m
         alertname: GPUZombie
         exp_alerts: []
+
+  # --- gpu.meta: the rules that fire when the metrics themselves stop ---
+
+  - interval: 1m
+    name: a scrape that fails but keeps its target fires DCGMExporterDown
+    input_series:
+      - series: 'up{job="nvidia-dcgm-exporter",instance="10.0.0.1:9400"}'
+        values: '0+0x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: DCGMExporterDown
+        exp_alerts:
+          - exp_labels: { severity: critical, job: nvidia-dcgm-exporter, instance: "10.0.0.1:9400" }
+            exp_annotations:
+              summary: "dcgm-exporter down on 10.0.0.1:9400"
+              description: "GPU metrics from this instance are stale. Every other GPU alert is blind here until it returns."
+
+  # measured: a DaemonSet pod restart heals in ~40s. 15m must swallow it, or the
+  # rule pages on every rollout and gets muted, which is worse than not having it.
+  - interval: 1m
+    name: a DaemonSet restart is not an outage
+    input_series:
+      # a 3m gap: a rollout walking a DaemonSet across nodes, or a node reboot.
+      # Long enough that a short `for:` would fire, which is the point: the 7m
+      # assertion below is what pins 15m in place.
+      - series: 'up{job="nvidia-dcgm-exporter",instance="10.0.0.1:9400"}'
+        values: '1 1 1 1 1 0 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: DCGMExporterDown
+        exp_alerts: []
+      - eval_time: 24m
+        alertname: DCGMExporterDown
+        exp_alerts: []
+
+  # The drill that started all this: DaemonSet deleted, so the series does not
+  # exist. Guards the empty-vector trap. If anyone rewrites GPUMonitoringBlind as
+  # `up == 0` or `sum(up) == 0`, this case goes red and those do not.
+  - interval: 1m
+    name: no targets at all fires GPUMonitoringBlind
+    input_series: []
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: GPUMonitoringBlind
+        exp_alerts:
+          # absent() propagates labels from the equality matchers in its selector,
+          # so job= lands on the alert even though no series ever existed.
+          - exp_labels: { severity: critical, job: nvidia-dcgm-exporter }
+            exp_annotations:
+              summary: "No dcgm-exporter targets exist at all"
+              description: "Prometheus has no GPU exporter to scrape, so every GPU alert is inert and the dashboards are empty. Check the DaemonSet, the ServiceMonitor and its label selector."
+
+  # and it must go quiet the moment a single exporter comes back
+  - interval: 1m
+    name: one healthy exporter clears GPUMonitoringBlind
+    input_series:
+      - series: 'up{job="nvidia-dcgm-exporter",instance="10.0.0.1:9400"}'
+        values: '1+0x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: GPUMonitoringBlind
+        exp_alerts: []
