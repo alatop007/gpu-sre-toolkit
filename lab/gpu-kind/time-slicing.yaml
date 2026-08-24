@@ -1,0 +1,26 @@
+# Time-slicing is a DEVICE PLUGIN setting, not a hardware feature. That is the
+# whole reason it rehearses free: a 2 GB laptop GPU teaches it as well as a 16 GB
+# T4, and arguably better, because the memory wall arrives sooner.
+#
+# replicas: 4 makes ONE physical GPU advertise as four allocatable ones. The
+# scheduler believes it. Nothing partitions memory, and nothing isolates faults.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: time-slicing-config
+  namespace: kube-system
+data:
+  any: |-
+    version: v1
+    flags:
+      migStrategy: none
+    sharing:
+      timeSlicing:
+        # false is the honest setting for a lab. true would let a single pod ask
+        # for several slices of the same physical GPU, which hides the sharing
+        # from the workload and makes the failure below harder to read.
+        renameByDefault: false
+        failRequestsGreaterThanOne: false
+        resources:
+          - name: nvidia.com/gpu
+            replicas: 4

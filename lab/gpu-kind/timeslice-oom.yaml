@@ -1,0 +1,51 @@
+# The failure time-slicing sets you up for.
+#
+# Four pods, each allocating 700 MiB of VRAM on a card with 2048 MiB total. The
+# scheduler allowed all four because it counted four "GPUs". Nothing enforces a
+# memory budget, so the arithmetic (4 x 700 = 2800 > 2048) is settled at runtime
+# by whichever pod asks last.
+#
+# This is why the 2 GB laptop card is the better teacher: the same lesson on a
+# 16 GB T4 needs pods ten times the size to reach the wall.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: timeslice-oom
+spec:
+  completions: 4
+  parallelism: 4
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: hog
+          image: cudatest:13.0.3-base-ubuntu24.04
+          imagePullPolicy: Never          # loaded with `kind load docker-image`
+          command: ["python3","-c"]
+          args:
+            - |
+              import ctypes, os, time
+              MB = int(os.environ.get("ALLOC_MB", "700"))
+              cuda = ctypes.CDLL("libcuda.so.1")
+              cuda.cuInit(0)
+              dev = ctypes.c_int(); cuda.cuDeviceGet(ctypes.byref(dev), 0)
+              ctx = ctypes.c_void_p(); cuda.cuCtxCreate_v2(ctypes.byref(ctx), 0, dev)
+              free_, total = ctypes.c_size_t(), ctypes.c_size_t()
+              cuda.cuMemGetInfo_v2(ctypes.byref(free_), ctypes.byref(total))
+              print(f"before: free {free_.value//1024//1024} MiB of {total.value//1024//1024} MiB", flush=True)
+              p = ctypes.c_void_p()
+              rc = cuda.cuMemAlloc_v2(ctypes.byref(p), MB * 1024 * 1024)
+              if rc != 0:
+                  s = ctypes.c_char_p(); cuda.cuGetErrorString(rc, ctypes.byref(s))
+                  print(f"ALLOC {MB} MiB FAILED: rc={rc} {s.value.decode()}", flush=True)
+                  raise SystemExit(1)
+              cuda.cuMemGetInfo_v2(ctypes.byref(free_), ctypes.byref(total))
+              print(f"ALLOC {MB} MiB OK, free now {free_.value//1024//1024} MiB", flush=True)
+              time.sleep(45)     # hold it so the others contend
+          env:
+            - name: ALLOC_MB
+              value: "700"
+          resources:
+            limits:
+              nvidia.com/gpu: 1

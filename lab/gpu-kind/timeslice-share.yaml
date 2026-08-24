@@ -1,0 +1,20 @@
+# Four pods, each requesting a whole nvidia.com/gpu, on a node with ONE physical
+# GPU. They all schedule, and they all print the SAME UUID. That identical UUID is
+# the entire lesson: the scheduler counted four devices and there is one.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: timeslice-share
+spec:
+  completions: 4
+  parallelism: 4
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: cuda
+          image: nvidia/cuda:13.0.3-base-ubuntu24.04
+          command: ["sh","-c","nvidia-smi --query-gpu=uuid,memory.total,memory.used --format=csv,noheader"]
+          resources:
+            limits:
+              nvidia.com/gpu: 1

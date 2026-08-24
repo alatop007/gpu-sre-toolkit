@@ -1,4 +1,4 @@
-.PHONY: gpu-kind gpu-kind-test gpu-kind-down karpenter-kwok karpenter-kwok-test karpenter-kwok-down lab-up lab-test lab-down plan up down gpu-burn cuda-probe kaggle-probe gpu-box gpu-box-down destroy-check set-budget set-quota test lint tf-init tf-test tflint-init tf-upgrade
+.PHONY: gpu-kind gpu-kind-test gpu-kind-timeslice gpu-kind-down karpenter-kwok karpenter-kwok-test karpenter-kwok-down lab-up lab-test lab-down plan up down gpu-burn cuda-probe kaggle-probe gpu-box gpu-box-down destroy-check set-budget set-quota test lint tf-init tf-test tflint-init tf-upgrade
 
 # GPU Day #2 needs A10G/bf16: consumed by the Karpenter NodePool in Week 2, not by the node group here
 GPU_INSTANCE_TYPE ?= g4dn.xlarge
@@ -38,6 +38,13 @@ gpu-kind:
 
 gpu-kind-test:
 	@bash scripts/gpu-kind-test.sh
+
+# $0. time-slicing is a device-plugin setting, not a hardware feature, so a 2 GB
+# laptop card teaches it as well as a T4 and hits the memory wall sooner. Proves
+# the useful half: one GPU advertised as four, then four pods failing to share
+# memory nobody partitioned. Needs `make gpu-kind` first.
+gpu-kind-timeslice:
+	@bash scripts/gpu-kind-timeslice.sh
 
 gpu-kind-down:
 	@bash scripts/gpu-kind-down.sh

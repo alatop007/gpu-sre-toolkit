@@ -28,6 +28,7 @@ make karpenter-kwok  # real Karpenter, simulated nodes: NodePools and consolidat
 make karpenter-kwok-test   # scale-from-zero and consolidation, timed
 make gpu-kind        # real device plugin + real GPU in kind: a pod runs actual CUDA
 make gpu-kind-test   # asserts the pod computed, not just that it scheduled
+make gpu-kind-timeslice    # 1 GPU advertised as 4, then 4 pods failing to share its VRAM
 make gpu-burn        # load-test a real local GPU, no CUDA toolchain needed
 make cuda-probe      # driver vs runtime version, and forward-compat
 make kaggle-probe    # same probes on a free datacenter GPU via Kaggle (free)

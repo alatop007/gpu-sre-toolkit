@@ -56,9 +56,96 @@ The second line is the non-obvious one. Without it the plugin cannot claim devic
 
 **`nvidia-ctk` writes a drop-in, not `config.toml`.** It creates `/etc/containerd/conf.d/99-nvidia.toml`, and `config.toml` imports `conf.d/*.toml`. So `grep nvidia /etc/containerd/config.toml` returns **0 matches** and looks like the command failed. `containerd config dump` is what tells the truth, and the script asserts on that rather than on the file.
 
+## Time-slicing, and the lie it tells the scheduler
+
+```bash
+make gpu-kind-timeslice
+```
+
+**Time-slicing is a device-plugin setting, not a hardware feature.** That is why it
+rehearses here for nothing, and why a 2 GB laptop card is arguably the *better*
+teacher: the same lesson on a 16 GB T4 needs pods ten times larger to reach the
+wall.
+
+`lab/gpu-kind/time-slicing.yaml` sets `replicas: 4`, and the node goes from
+advertising 1 GPU to 4. There is still one card.
+
+### One card, four pods, one UUID
+
+Four pods each requesting a whole `nvidia.com/gpu`, all scheduled, all reporting:
+
+```
+GPU-0254fbce-f0d1-a7e6-23db-6b49a0613bfa, 2048 MiB, 5 MiB
+GPU-0254fbce-f0d1-a7e6-23db-6b49a0613bfa, 2048 MiB, 5 MiB
+GPU-0254fbce-f0d1-a7e6-23db-6b49a0613bfa, 2048 MiB, 5 MiB
+GPU-0254fbce-f0d1-a7e6-23db-6b49a0613bfa, 2048 MiB, 5 MiB
+distinct physical GPUs: 1
+```
+
+Two things in that output. The **identical UUID**: the scheduler counted four
+devices and there is one. And **each pod reports the full 2048 MiB**, not 512.
+Nothing partitions memory, and every pod believes it owns the whole card.
+
+### Then they fight over it
+
+Four pods, 700 MiB each, on a card with 2048 MiB. The scheduler permitted all four
+because it counted four GPUs; nothing enforces a memory budget:
+
+```
+before: free 65 MiB of 1681 MiB
+ALLOC 700 MiB FAILED: rc=2 out of memory
+...
+pods failed: 4 of 4
+```
+
+**Time-slicing partitions time, not memory.** It interleaves kernel execution; it
+does not give anyone a VRAM budget, and it provides no fault isolation either. A
+pod that wedges the GPU wedges it for all four.
+
+Two details worth pulling out of that run:
+
+- **Total reads 1681 MiB, not 2048.** The desktop is using the rest. On a shared
+  card your budget is whatever is left, not the spec sheet.
+- **One pod saw 1465 MiB free and still failed to allocate 700.** Two reasons, and
+  both matter operationally: the free-memory reading is **stale the instant you
+  read it**, because nothing coordinates between pods; and every pod's CUDA
+  context costs VRAM before it allocates anything, so four contexts on a 2 GB card
+  eat a real fraction of it.
+
+### When to reach for which
+
+| | Partitions | Isolation | Needs |
+|---|---|---|---|
+| **Time-slicing** | time only | none | any GPU, a ConfigMap |
+| **MPS** | time, concurrent kernels | none | any GPU, `nvidia-cuda-mps-control` |
+| **MIG** | memory **and** SMs | hardware-enforced | A100/H100 only |
+
+Time-slicing suits many small bursty inference pods that tolerate contention. It
+is wrong for anything with a real memory footprint or a latency SLO, because a
+noisy neighbour is indistinguishable from your own slowness.
+
+**MIG is the one you cannot rehearse anywhere free**, not on Kaggle and not on
+Colab. Read the docs, be able to describe the isolation model, and say plainly in
+an interview that you have reasoned about it rather than run it.
+
+### Resetting
+
+`make gpu-kind-timeslice` applies a superset patch
+(`device-plugin-timeslice-patch.yaml`). To go back to one real GPU:
+
+```bash
+kubectl patch ds -n kube-system nvidia-device-plugin-daemonset --type=strategic \
+  --patch-file lab/gpu-kind/device-plugin-patch.yaml
+```
+
+The only difference between the two patches is `CONFIG_FILE=/config/any` and the
+ConfigMap mount. Without `CONFIG_FILE` the ConfigMap exists and is simply never
+read, and allocatable silently stays at 1, which is a quiet way to think you have
+enabled sharing when you have not.
+
 ## What this rung can and cannot prove
 
-**Can:** that the real device plugin advertises a real GPU, that a pod requesting `nvidia.com/gpu` gets one, taints and tolerations, `resources.limits`, Pending triage, and time-slicing (a device-plugin ConfigMap, so it needs no datacenter card).
+**Can:** that the real device plugin advertises a real GPU, that a pod requesting `nvidia.com/gpu` gets one, taints and tolerations, `resources.limits`, Pending triage, and **time-slicing including its memory failure mode**, verified above.
 
 **Cannot:** anything needing more than one GPU or more than 2 GB of VRAM, MIG (Ampere and later only), or a full DCGM field set. Those go to `make kaggle-probe` or a real T4.
 
