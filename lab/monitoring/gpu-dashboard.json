@@ -1,0 +1,116 @@
+{
+  "title": "GPU: what this environment can actually show",
+  "uid": "gpu-sre-lean",
+  "tags": ["gpu", "dcgm"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "gpu",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+        "query": "label_values(DCGM_FI_DEV_GPU_UTIL, gpu)",
+        "includeAll": true,
+        "multi": true
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "text",
+      "title": "Read this before trusting an empty panel",
+      "gridPos": { "h": 4, "w": 24, "x": 0, "y": 0 },
+      "options": {
+        "mode": "markdown",
+        "content": "Panels below the divider need metrics the **fake exporter does not emit**. On kind they render empty axes, which looks identical to a healthy GPU reading zero. That ambiguity is the point: run `make dashboard-check` to see which metrics actually have data here, and never conclude 'the GPU is idle' from a flat line you have not verified is being scraped."
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "GPU utilisation %",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 } },
+      "targets": [
+        {
+          "expr": "DCGM_FI_DEV_GPU_UTIL{gpu=~\"$gpu\"}",
+          "legendFormat": "{{Hostname}} gpu{{gpu}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Framebuffer used (MiB)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "decmbytes", "min": 0 } },
+      "targets": [
+        {
+          "expr": "DCGM_FI_DEV_FB_USED{gpu=~\"$gpu\"}",
+          "legendFormat": "{{Hostname}} gpu{{gpu}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Memory pressure: used / (used + free)",
+      "description": "Derived rather than read directly. Time-slicing does not partition VRAM, so this is what fills up when pods share a card, and it is the metric that predicts the OOM.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } },
+      "targets": [
+        {
+          "expr": "DCGM_FI_DEV_FB_USED{gpu=~\"$gpu\"} / (DCGM_FI_DEV_FB_USED{gpu=~\"$gpu\"} + DCGM_FI_DEV_FB_FREE{gpu=~\"$gpu\"})",
+          "legendFormat": "{{Hostname}} gpu{{gpu}}"
+        }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "GPUs idle 30m (the bill)",
+      "description": "Matches the GPUZombie alert. A g4dn.xlarge bills $0.526/hr whether or not it computes.",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [
+        { "expr": "count(avg_over_time(DCGM_FI_DEV_GPU_UTIL[30m]) == 0) or vector(0)" }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "Needs real hardware. Empty on kind, and empty is not zero.",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 20 },
+      "collapsed": false
+    },
+    {
+      "type": "timeseries",
+      "title": "Temperature C",
+      "description": "DCGM_FI_DEV_GPU_TEMP. Absent from the fake exporter. Slowdown thresholds measured 82C to 94C across three real cards, so no single line is right for a mixed fleet.",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 21 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "celsius" } },
+      "targets": [{ "expr": "DCGM_FI_DEV_GPU_TEMP{gpu=~\"$gpu\"}" }]
+    },
+    {
+      "type": "timeseries",
+      "title": "Throttling, microseconds accumulated",
+      "description": "DCGM_FI_DEV_THERMAL_VIOLATION and POWER_VIOLATION. THE panel to trust over any clock graph: measured across three cards a clock trace gave a false positive on one and a false negative on another, while these counters were right every time.",
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 21 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [
+        { "expr": "increase(DCGM_FI_DEV_THERMAL_VIOLATION{gpu=~\"$gpu\"}[5m])", "legendFormat": "thermal {{gpu}}" },
+        { "expr": "increase(DCGM_FI_DEV_POWER_VIOLATION{gpu=~\"$gpu\"}[5m])", "legendFormat": "power {{gpu}}" }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Xid errors",
+      "description": "DCGM_FI_DEV_XID_ERRORS. Absent here, which is why the GPUXidError rule is proved with promtool instead. See make alert-test.",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 21 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [{ "expr": "increase(DCGM_FI_DEV_XID_ERRORS{gpu=~\"$gpu\"}[5m])" }]
+    }
+  ]
+}

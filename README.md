@@ -35,7 +35,9 @@ make cuda-probe      # driver vs runtime version, and forward-compat
 make kaggle-probe    # same probes on a free datacenter GPU via Kaggle (free)
 make set-quota       # request G-instance vCPUs (do this first, approval takes days)
 make set-budget      # apply the AWS Budget + alerts
-make test            # lint + terraform cost guardrails. free, offline, no AWS account
+make alert-test      # unit-test the GPU alert rules, no cluster or GPU needed
+make dashboard-check # which dashboard/alert metrics actually have data here
+make test            # lint + terraform guardrails + alert rules. free, offline
 make plan            # terraform plan, free, read it before spending
 make up              # apply the saved plan (paid)
 make down            # terraform destroy
@@ -52,6 +54,7 @@ Split by what it costs to run, so the tree answers "what's free?" without openin
 lab/              $0.  kind.yaml, fgo-values.yaml, manifests/ (the daily driver)
 lab/karpenter/    $0.  NodePool + probe for the kwok provider
 lab/gpu-kind/     $0.  real device plugin against the host GPU
+lab/monitoring/   $0.  GPU PrometheusRule + its promtool unit tests
 kaggle/           $0.  probe.py + metadata template: a real datacenter GPU, free
 terraform/        💰   VPC + EKS. the only thing here that bills
 scripts/               one per make target: destroy-check, set-budget, set-quota,

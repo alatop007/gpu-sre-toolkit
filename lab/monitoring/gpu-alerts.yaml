@@ -1,0 +1,89 @@
+# GPU alerts. This PrometheusRule is the single source of truth: `make alert-test`
+# extracts .spec.groups from THIS file and runs promtool against it, so the rules
+# that get tested are the rules that get deployed. No second copy to drift.
+#
+# Every rule here is either a fault you cannot see any other way, or money leaking.
+# Nothing alerts on utilisation being low in itself, because that is a dashboard
+# question, not a page.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: gpu-alerts
+  namespace: monitoring
+  labels:
+    release: kps        # kube-prometheus-stack selects rules by this label
+spec:
+  groups:
+    - name: gpu.hardware
+      rules:
+        # Xid is the GPU equivalent of a kernel oops. Any Xid is worth waking up
+        # for: they cover fallen-off-the-bus, double-bit ECC, and MMU faults.
+        # `increase() > 0` rather than `> 0` because the metric is a counter, and
+        # a card that threw one Xid last week should not page you forever.
+        - alert: GPUXidError
+          expr: increase(DCGM_FI_DEV_XID_ERRORS[5m]) > 0
+          for: 0m
+          labels: { severity: critical }
+          annotations:
+            summary: "Xid error on GPU {{ $labels.gpu }} ({{ $labels.Hostname }})"
+            description: "Xid errors are hardware or driver faults. Check dmesg and the Xid reference before recycling the node."
+
+        # Uncorrectable (double-bit) ECC means data was corrupted and could not be
+        # repaired. Correctable single-bit errors are normal and deliberately not
+        # alerted on; paging for those trains people to ignore ECC alerts.
+        - alert: GPUUncorrectableECC
+          expr: increase(DCGM_FI_DEV_ECC_DBE_VOL_TOTAL[10m]) > 0
+          for: 0m
+          labels: { severity: critical }
+          annotations:
+            summary: "Uncorrectable ECC error on GPU {{ $labels.gpu }}"
+            description: "Double-bit ECC. Results computed on this GPU are suspect. Drain the node."
+
+        # 83C is a compromise, and worth knowing it is one. Slowdown thresholds
+        # measured 2026-08: MX450 94C, Tesla P100 82C, Tesla T4 93C. A single
+        # absolute number is therefore wrong on some card in any mixed fleet.
+        # Prefer the throttle counters below; keep this as a coarse backstop.
+        - alert: GPUHot
+          expr: DCGM_FI_DEV_GPU_TEMP > 83
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: "GPU {{ $labels.gpu }} above 83C for 5m"
+            description: "Coarse threshold. Per-card slowdown points differ (82C to 94C observed), so confirm against this card's own limit."
+
+    - name: gpu.throttling
+      rules:
+        # THE ONE THAT MATTERS, and the reason not to alert on clock speed.
+        # Measured across three cards: an MX450 swung 1170 to 1515 MHz while
+        # throttling for 0us, and a P100 sat at a perfectly flat 1328 MHz while
+        # spending 548,337us power capped. A clock trace gives a false positive on
+        # one and a false negative on the other. These counters are cumulative
+        # microseconds and cannot be misread.
+        - alert: GPUThermalThrottling
+          expr: increase(DCGM_FI_DEV_THERMAL_VIOLATION[10m]) > 0
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: "GPU {{ $labels.gpu }} thermally throttled"
+            description: "Real throttling, from the violation counter rather than a sampled clock. Check airflow and neighbouring workloads."
+
+        - alert: GPUPowerThrottling
+          expr: increase(DCGM_FI_DEV_POWER_VIOLATION[10m]) > 0
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: "GPU {{ $labels.gpu }} power capped"
+            description: "The card is hitting its power limit. Expected under sustained load on some SKUs; unexpected means the limit is set low."
+
+    - name: gpu.cost
+      rules:
+        # The money leak. A GPU allocated to a pod and doing nothing still bills.
+        # 30m avoids paging on model load, checkpointing or a quiet request gap.
+        # Warning not critical: this is a bill, not an outage.
+        - alert: GPUZombie
+          expr: avg_over_time(DCGM_FI_DEV_GPU_UTIL[30m]) == 0
+          for: 30m
+          labels: { severity: warning }
+          annotations:
+            summary: "GPU {{ $labels.gpu }} allocated but idle for 30m"
+            description: "A g4dn.xlarge bills $0.526/hr whether or not it computes. Check whether the pod holding it is finished or wedged."

@@ -1,4 +1,4 @@
-.PHONY: gpu-mps gpu-kind gpu-kind-test gpu-kind-timeslice gpu-kind-down karpenter-kwok karpenter-kwok-test karpenter-kwok-down lab-up lab-test lab-down plan up down gpu-burn cuda-probe kaggle-probe gpu-box gpu-box-down destroy-check set-budget set-quota test lint tf-init tf-test tflint-init tf-upgrade
+.PHONY: dashboard-check alert-test gpu-mps gpu-kind gpu-kind-test gpu-kind-timeslice gpu-kind-down karpenter-kwok karpenter-kwok-test karpenter-kwok-down lab-up lab-test lab-down plan up down gpu-burn cuda-probe kaggle-probe gpu-box gpu-box-down destroy-check set-budget set-quota test lint tf-init tf-test tflint-init tf-upgrade
 
 # GPU Day #2 needs A10G/bf16: consumed by the Karpenter NodePool in Week 2, not by the node group here
 GPU_INSTANCE_TYPE ?= g4dn.xlarge
@@ -128,8 +128,22 @@ set-budget:
 set-quota:
 	@bash scripts/set-quota.sh
 
+# $0 and fully offline: no cluster, no Prometheus, no exporter, no GPU. Extracts
+# .spec.groups from the PrometheusRule CRD so the rules tested are the rules
+# deployed, then runs promtool against them. The only way to prove GPUXidError at
+# all, since no free environment emits that metric.
+alert-test:
+	@bash scripts/alert-test.sh
+
+# $0, needs `make lab-up`. Cross-checks every DCGM metric the dashboard and the
+# alert rules reference against what Prometheus is actually scraping. A panel on a
+# missing metric draws empty axes; an ALERT on one never fires and looks healthy.
+# Neither surfaces as an error anywhere.
+dashboard-check:
+	@bash scripts/dashboard-check.sh
+
 # everything below is free and offline: no AWS credentials, no cluster, nothing created
-test: lint tf-test
+test: lint tf-test alert-test
 
 # validate and test both need the modules on disk, and .terraform/ is gitignored,
 # so a fresh clone (CI, every time) has nothing until this runs

@@ -49,6 +49,46 @@ One failure per mutation, every time. No cross-talk, so a red test names its own
 
 Re-run that exercise after adding a guardrail. It takes two minutes and is the only way to know the assertion is wired to the thing you think it is.
 
+## Alert rules, tested without a Prometheus
+
+```bash
+make alert-test        # part of `make test`
+```
+
+`lab/monitoring/gpu-alerts.yaml` is a `PrometheusRule` CRD, which promtool cannot
+read. Rather than keep a second copy that drifts, the harness extracts
+`.spec.groups` from the CRD at test time, so **the rules tested are the rules
+deployed**.
+
+Six rules, nine test cases, no cluster and no GPU involved. Each rule has a
+positive case and a negative one, because the negative half is what catches a rule
+that fires on everything.
+
+**This is the only way to prove `GPUXidError` at all.** The kind lab's fake
+exporter emits no Xid metric, so no free environment can make that rule fire
+against live data. Here it costs nothing.
+
+### The mutation that escaped, and what it taught
+
+The rules were mutation-tested the same way the Terraform guardrails are. The
+first mutation, making `GPUXidError` impossible to trigger, was caught at once.
+
+The second was not. Swapping the throttle counter for `DCGM_FI_DEV_SM_CLOCK < 1500`,
+which is exactly the mistake Week 1 exists to warn against, **passed the whole
+suite**. Both existing throttling tests happened to give the right answer for the
+wrong reason: on the flat-clock P100 case the bad rule fired and the card really
+was throttling, and on the swinging-clock MX450 case `for: 5m` never held long
+enough because the clock kept touching its maximum and resetting the timer.
+
+The case that kills it is an **idle** GPU. A measured idle MX450 sits at 300 MHz
+against a 1515 MHz maximum, so any `SM_CLOCK < threshold` rule fires continuously
+on every idle GPU in the fleet while the violation counter stays flat. That test
+now exists, and the mutation fails against it.
+
+The lesson is about tests rather than alerts: **a mutation surviving means the test
+suite is weak, not that the mutation is harmless.** Two passing tests that agree
+with a broken rule are worth less than one that disagrees.
+
 ## What is not covered
 
 Worth being explicit, because a green suite invites the assumption that everything is checked.
@@ -58,6 +98,10 @@ Worth being explicit, because a green suite invites the assumption that everythi
 - **Alert rules aren't tested yet.** The fake exporter emits no `DCGM_FI_DEV_XID_ERRORS`, so an Xid rule can't be exercised against live data. `promtool test rules` needs no exporter and is the right tool when those rules exist, around Week 3.
 - **`shellcheck` and `tflint` are optional locally.** `make lint` skips either one if it is not on PATH and says so rather than passing silently, because a check that quietly disappears is worse than one that is absent. CI installs both, so they always run there. Locally: `apt install shellcheck`, and for tflint the install script from the project README followed by `make tflint-init`.
 - **`gpu-burn`, `cuda-probe` and `kaggle-probe` are not in `make test`.** All three are $0, but they need something CI does not have: a real NVIDIA GPU on the host for the first two, and a Kaggle API token for the third. `make test` has to stay runnable on a laptop with no GPU and in CI with no credentials, so these stay manual. Their correctness is checked by the reproductions in [driver-stack.md](driver-stack.md), which state the expected result for each.
+- **Alert rules are unit-tested, not integration-tested.** `promtool` proves a rule
+  fires on a series shaped like reality. It cannot prove the exporter emits that
+  series, that the label names match, or that Alertmanager routes it anywhere. Only
+  a live cluster shows those, which is why Week 3 still fires one real alert.
 - **Nothing runs at commit time.** There are no git hooks, so a bad commit is caught by CI rather than refused locally. That is the deliberate trade: one definition of "clean" that cannot be bypassed with `--no-verify`, at the cost of finding out a minute later.
 
 ## tflint

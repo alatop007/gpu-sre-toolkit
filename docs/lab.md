@@ -138,3 +138,61 @@ make lab-down
 ```
 
 Nothing here bills, so teardown is about laptop RAM, not money. The cloud teardown discipline lives in [cloud.md](cloud.md).
+
+## Dashboards and alerts on fake metrics
+
+```bash
+make lab-up
+kubectl apply -f lab/monitoring/gpu-alerts.yaml
+make dashboard-check
+```
+
+`lab/monitoring/gpu-dashboard.json` is deliberately lean: utilisation, framebuffer,
+a derived memory-pressure panel, and an idle-GPU count that matches the
+`GPUZombie` alert. Below a divider sit the panels that need real hardware, kept
+visible on purpose rather than deleted.
+
+### The number that matters here
+
+```
+3 with data, 5 with none, in this environment
+```
+
+Measured on the kind lab. Only `DCGM_FI_DEV_GPU_UTIL`, `FB_USED` and `FB_FREE`
+exist. Temperature, Xid, ECC and both throttle counters return **zero series**.
+
+So **five of the six GPU alert rules are inert on kind.** Not broken, not
+misconfigured. Inert. And this is the failure worth internalising:
+
+- a **panel** on a missing metric draws empty axes, which is indistinguishable
+  from a healthy GPU reading zero
+- an **alert** on a missing metric never fires, which is indistinguishable from a
+  rule with nothing to report
+
+Neither appears as an error anywhere in Grafana, Prometheus or Alertmanager. You
+would find out during the incident the rule was written for.
+
+`make dashboard-check` is the answer: it reads every `DCGM_FI_*` identifier out of
+both the dashboard and the rules, queries Prometheus for each, and prints which
+have data. **Run it against a real cluster too.** Anything still reading NO DATA
+there is a rule you believe you have and do not.
+
+### Proving the path actually works
+
+Rules loaded, but loaded is not firing and firing is not delivered. The lab can
+prove all three, because `GPUZombie`'s expression is the one metric that exists:
+
+```
+[80s] state=firing
+GPUZombieFireDrill  status=active   (x4, one per fake GPU)
+```
+
+A short-window copy of `GPUZombie` reached `firing` in Prometheus after 80s and
+arrived in Alertmanager, four times, once per simulated GPU. That is the whole
+chain verified: `PrometheusRule` picked up via the `release: kps` label, evaluated,
+routed, received.
+
+Two details worth keeping. The **`release: kps` label is load-bearing**: without it
+the rule object exists, `kubectl get prometheusrule` lists it, and Prometheus
+ignores it entirely. And rules sit in state `unknown` for the first evaluation
+cycle, which is not a fault, just not enough samples yet.
