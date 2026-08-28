@@ -27,6 +27,20 @@ METRICS="$(
 )"
 [[ -n "$METRICS" ]] || { echo "no DCGM metrics referenced anywhere, which is itself suspicious" >&2; exit 1; }
 
+# Is anything actually being scraped? Without this, a run made too early prints
+# "0 with data, 8 with none", which is indistinguishable from an exporter that is
+# genuinely broken. Measured 2026-08-26: the dcgm ServiceMonitor takes 2 to 3 min
+# after `make lab-up` returns to become a live target, and the whole window looks
+# identical to total failure. On a paid cluster that is a wrong answer to the one
+# question this script exists to answer.
+TARGETS="$(curl -sf "$PROM/api/v1/targets?state=any" 2>/dev/null || echo '{}')"
+up="$(jq '[.data.activeTargets[]? | select(.scrapePool // "" | test("dcgm";"i")) | select(.health=="up")] | length' <<<"$TARGETS" 2>/dev/null || echo 0)"
+notup="$(jq -r '[.data.activeTargets[]? | select(.scrapePool // "" | test("dcgm";"i")) | select(.health!="up") | "\(.scrapeUrl) \(.health) \(.lastError)"] | .[]' <<<"$TARGETS" 2>/dev/null || true)"
+
+printf 'exporter targets up: %s\n' "${up:-0}"
+[[ -n "$notup" ]] && printf '  unhealthy: %s\n' "$notup"
+echo
+
 printf '%-34s %-8s %s\n' "METRIC" "SERIES" "REFERENCED BY"
 live=0; dead=0
 while read -r m; do
@@ -45,6 +59,23 @@ done <<< "$METRICS"
 
 echo
 echo "  $live with data, $dead with none, in this environment"
+
+if [[ "${up:-0}" -eq 0 ]]; then
+  cat <<'MSG'
+
+  NOTHING IS BEING SCRAPED. No DCGM exporter target is up, so every NO DATA above
+  is a statement about the scrape, not about your rules. This run answers nothing.
+
+  Most often it is simply too early: give the ServiceMonitor 2 to 3 minutes after
+  make lab-up and run this again. If it persists, the ServiceMonitor is present,
+  valid and ignored, which needs the release label and the exporter's port name:
+
+    kubectl get servicemonitor -A -l release=kps
+    curl -s localhost:9090/api/v1/scrape_pools | jq -r '.data.scrapePools[]' | grep -i dcgm
+MSG
+  exit 1
+fi
+
 if [[ "$dead" -gt 0 ]]; then
   cat <<'MSG'
 

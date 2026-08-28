@@ -240,6 +240,73 @@ Three things only the T4 run can actually add:
 That third one is the real reason to bother. On kind, 3 of 8 metrics have data and
 5 of 6 rules are inert. Nobody knows the real number until this runs.
 
+### Measured 2026-08-26, and the answer was not 8 of 8
+
+**A stock GPU Operator install gives 4 of 8, so 4 of 6 alert rules were inert on real
+hardware.** The exporter was healthy and emitting 20 DCGM metrics; its default field
+list simply omits `XID_ERRORS`, `ECC_DBE_VOL_TOTAL`, `POWER_VIOLATION` and
+`THERMAL_VIOLATION`. Week 1 read every one of those off a T4 with `dcgmi`, so the
+fields exist on the card. They were missing from the exporter, which is a different
+problem with the same symptom: a rule that looks healthy forever.
+
+That includes both rules Week 1's "alert on the throttle counters, never on sampled
+clocks" produced. `SM_CLOCK` ships by default. `THERMAL_VIOLATION` does not.
+
+The fix is `lab/eks/dcgm-metrics.yaml`, which takes it to **7 of 8**:
+
+```bash
+kubectl apply -f lab/eks/dcgm-metrics.yaml
+helm upgrade -i gpu-operator nvidia/gpu-operator --version v26.7.0 \
+  -n gpu-operator --create-namespace \
+  --set driver.enabled=false \
+  --set dcgmExporter.config.name=dcgm-metrics \
+  --set dcgmExporter.serviceMonitor.additionalLabels.release=kps --wait
+```
+
+Both `--set` lines are load-bearing and neither is obvious:
+
+- **`serviceMonitor.additionalLabels.release=kps`**: the operator creates its own
+  ServiceMonitor with `additionalLabels: {}`, and kube-prometheus-stack only selects
+  ServiceMonitors carrying its release label. Without this the exporter is up, the
+  Service is correct, and Prometheus never scrapes it. Same trap as the port name on
+  kind, from a different direction.
+- **`config.name=dcgm-metrics`**: without it you get the default field list and the
+  four inert rules above.
+
+The eighth metric stays empty. `DCGM_FI_DEV_XID_ERRORS` exports **nothing at all** on
+a healthy card even when explicitly enabled: the series appears at the moment of the
+fault. That is what broke the alert rule, and the fix is in
+`lab/monitoring/gpu-alerts.yaml`. Do not claim Xid coverage on the strength of the
+field being enabled; it has never been observed firing against live data.
+
+Prometheus is not part of the sequence above by default. Install it lean, since
+Grafana and Alertmanager do not fit usefully on one `t3.large` and neither is needed
+to answer the coverage question:
+
+```bash
+helm upgrade -i kps prometheus-community/kube-prometheus-stack --version 88.2.0 \
+  -n monitoring --create-namespace \
+  --set grafana.enabled=false --set alertmanager.enabled=false --wait
+kubectl apply -f lab/monitoring/gpu-alerts.yaml
+kubectl -n monitoring port-forward svc/kps-kube-prometheus-stack-prometheus 9090:9090 &
+make dashboard-check
+```
+
+### Three things that cost minutes, so they are written down
+
+1. **Cap the NodePool at 1 GPU before running the time-slicing jobs.** Karpenter
+   sizes from the instance type, not from time-slicing replicas, so four pods each
+   requesting one GPU provision **four** `g4dn.xlarge`. With
+   `limits: { nvidia.com/gpu: 1 }` the single node advertises 4 and all four pods
+   land on it, which is the experiment you meant to run.
+2. **Raise `consolidateAfter` to 10m for the session.** At 60s Karpenter reclaimed
+   the node holding a finished job's logs, and `kubectl logs` then returns a kubelet
+   i/o timeout rather than anything explanatory. Correct behaviour, wrong setting for
+   a lab where the logs are the deliverable.
+3. **`kubectl delete job` does not stop pods that are still sleeping.** The previous
+   run's allocator pods held all four GPU slots while the new job sat Pending behind
+   them. Force-delete the pods, not just the job.
+
 **Cost:** roughly $0.175/hr for the cluster plus $0.526/hr for the g4dn once it
 launches. A focused 40 minute session is about **$0.25**. Do it as part of
 GPU Day #2 rather than alone if you can.

@@ -98,7 +98,10 @@ throttling and Xid are **empty because the fake exporter does not emit them**, w
 graph looks identical to a healthy GPU reading zero. That ambiguity is why the dashboard
 carries its own warning panel and why `make dashboard-check` exists: it cross-checks every
 `DCGM_FI_*` the dashboard and alert rules reference against what Prometheus actually
-scrapes. On kind, 3 of 8 have data.
+scrapes. On kind, 3 of 8 have data. On a real T4 with a **stock** GPU Operator install
+it is 4 of 8, not 8: the exporter's default field list omits Xid, ECC, and both
+throttle counters, which left 4 of 6 alert rules unable to fire on real hardware.
+`lab/eks/dcgm-metrics.yaml` turns that into 7 of 8.
 
 ## Layout
 
@@ -163,7 +166,11 @@ Write-ups, one per week:
 | Time-slicing, 4 pods @ 700 MiB on a 2048 MiB card | pods surviving | **0 of 4** |
 | MPS, 4 clients, 2-block kernel (14 SMs) | throughput vs 1 client | **3.99x** (time-sliced: 0.98x) |
 | MPS, 4 clients, 256-block saturating kernel | throughput vs 1 client | **1.03x** |
+| Time-slicing, 4 pods @ 5300 MiB on a 15360 MiB T4 | pods surviving | **2 of 4** |
 | Alert metric coverage on the kind lab | DCGM metrics with data | **3 of 8**, so 5 of 6 rules inert |
+| Alert metric coverage, real T4, stock GPU Operator | DCGM metrics with data | **4 of 8**, so 4 of 6 rules inert |
+| Same T4, with `lab/eks/dcgm-metrics.yaml` | DCGM metrics with data | **7 of 8** |
+| Power throttling on the T4, once the counter existed | `DCGM_FI_DEV_POWER_VIOLATION` | **10.7e9 us** and climbing (MX450: 0) |
 | Device plugin pod killed | time to self-heal, `allocatable` never dropped | **6 to 12s** |
 | Device plugin held down | `allocatable` → 0, while `capacity` stayed stale at 1 | **~20s** |
 | dcgm-exporter deleted | GPU alerts firing while the fleet was unobservable | **0 of 6** |

@@ -35,13 +35,25 @@ spec:
               cuda.cuMemGetInfo_v2(ctypes.byref(free_), ctypes.byref(total))
               print(f"before: free {free_.value//1024//1024} MiB of {total.value//1024//1024} MiB", flush=True)
               p = ctypes.c_void_p()
-              rc = cuda.cuMemAlloc_v2(ctypes.byref(p), MB * 1024 * 1024)
+              # argtypes is NOT optional. Without it ctypes passes the size as a
+              # 32-bit int and cuMemAlloc_v2 silently allocates size mod 2^32.
+              # Measured 2026-08-26 on a T4: asking for 5300 MiB allocated 1204,
+              # returned success, and turned a 138% oversubscription test into a
+              # 32% one that passed. Under 4 GiB (the laptop's 700 MiB) it never
+              # shows up, so the bug waits for the bigger card.
+              cuda.cuMemAlloc_v2.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_size_t]
+              rc = cuda.cuMemAlloc_v2(ctypes.byref(p), ctypes.c_size_t(MB * 1024 * 1024))
               if rc != 0:
                   s = ctypes.c_char_p(); cuda.cuGetErrorString(rc, ctypes.byref(s))
                   print(f"ALLOC {MB} MiB FAILED: rc={rc} {s.value.decode()}", flush=True)
                   raise SystemExit(1)
+              was = free_.value
               cuda.cuMemGetInfo_v2(ctypes.byref(free_), ctypes.byref(total))
-              print(f"ALLOC {MB} MiB OK, free now {free_.value//1024//1024} MiB", flush=True)
+              got = (was - free_.value)//1024//1024
+              # report what the card actually gave up, not what we asked for
+              print(f"ALLOC {MB} MiB OK, card gave up {got} MiB, free now {free_.value//1024//1024} MiB", flush=True)
+              if got < MB * 0.9:
+                  print(f"SUSPECT: asked {MB} MiB, card lost only {got} MiB. truncated?", flush=True)
               time.sleep(45)     # hold it so the others contend
           env:
             - name: ALLOC_MB

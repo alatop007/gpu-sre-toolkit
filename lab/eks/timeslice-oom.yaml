@@ -9,6 +9,19 @@
 # the allocator image was side-loaded with `kind load docker-image`; EKS has no
 # equivalent without a registry, and an apt-get is cheaper than standing one up for
 # one job. It costs about 20s per pod, on a node that already exists.
+#
+# THE HOLD IS LOAD-BEARING, and 45s was not enough. Measured 2026-08-26 on a real
+# T4: all four pods Succeeded at 138% oversubscription, which looks like the OOM
+# lesson being wrong and is really an experiment that never ran. The apt-get above
+# takes 20 to 60s and varies per pod, so the four allocations arrived staggered,
+# each freed before the next asked, and the card was never oversubscribed at any
+# instant. On kind the image was pre-loaded, all four started together, and 4 of 4
+# died. Same manifest, same ratio, opposite result, decided entirely by startup
+# skew nobody was measuring.
+#
+# 180s is longer than the worst observed skew, so the four allocations overlap
+# whatever apt does. If this job ever goes green again, suspect the hold before
+# you suspect the GPU.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -46,14 +59,26 @@ spec:
               cuda.cuMemGetInfo_v2(ctypes.byref(free_), ctypes.byref(total))
               print(f"before: free {free_.value//1024//1024} MiB of {total.value//1024//1024} MiB", flush=True)
               p = ctypes.c_void_p()
-              rc = cuda.cuMemAlloc_v2(ctypes.byref(p), MB * 1024 * 1024)
+              # argtypes is NOT optional. Without it ctypes passes the size as a
+              # 32-bit int and cuMemAlloc_v2 silently allocates size mod 2^32.
+              # Measured 2026-08-26 on a T4: asking for 5300 MiB allocated 1204,
+              # returned success, and turned a 138% oversubscription test into a
+              # 32% one that passed. Under 4 GiB (the laptop's 700 MiB) it never
+              # shows up, so the bug waits for the bigger card.
+              cuda.cuMemAlloc_v2.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_size_t]
+              rc = cuda.cuMemAlloc_v2(ctypes.byref(p), ctypes.c_size_t(MB * 1024 * 1024))
               if rc != 0:
                   s = ctypes.c_char_p(); cuda.cuGetErrorString(rc, ctypes.byref(s))
                   print(f"ALLOC {MB} MiB FAILED: rc={rc} {s.value.decode()}", flush=True)
                   raise SystemExit(1)
+              was = free_.value
               cuda.cuMemGetInfo_v2(ctypes.byref(free_), ctypes.byref(total))
-              print(f"ALLOC {MB} MiB OK, free now {free_.value//1024//1024} MiB", flush=True)
-              time.sleep(45)
+              got = (was - free_.value)//1024//1024
+              # report what the card actually gave up, not what we asked for
+              print(f"ALLOC {MB} MiB OK, card gave up {got} MiB, free now {free_.value//1024//1024} MiB", flush=True)
+              if got < MB * 0.9:
+                  print(f"SUSPECT: asked {MB} MiB, card lost only {got} MiB. truncated?", flush=True)
+              time.sleep(180)
               PY
           resources:
             limits:
