@@ -11,13 +11,21 @@ The lab looks completely healthy in this failure. Cluster up, pods Running, `lab
 
 ## Probable causes
 
-1. **Scrape hasn't converged yet.** After a rebuild, Prometheus has to reload the ServiceMonitor, discover endpoints, and complete a 15s scrape. Zero series in the first ~60s after `lab-up` is normal, not a fault. Check this before changing anything.
+1. **Scrape hasn't converged yet.** After a rebuild, Prometheus has to reload the ServiceMonitor, discover endpoints, and complete a 15s scrape. Zero series for the first 2 to 3 minutes after `lab-up` returns is normal, not a fault. Check this before changing anything. `make dashboard-check` refuses to answer in that window for exactly this reason.
 2. **ServiceMonitor missing `release: kps`.** Prometheus is deployed with `serviceMonitorSelector: {matchLabels: {release: kps}}`. Without that label the object is inert. It exists, `kubectl get servicemonitor` lists it, and Prometheus ignores it entirely.
 3. **Wrong port name.** `endpoints[].port` is the *name* of the service port, `gpu-metrics`. Not `metrics`, not `9400`. A wrong name matches nothing and logs nothing.
 4. **Selector doesn't match the service.** The chart labels the service `app: nvidia-dcgm-exporter`.
 5. **Exporter not running**, or running on nodes that have no GPUs.
 
 Causes 2 and 3 are the interesting ones because both fail silently. Kubernetes accepts the object either way; there is no validation that a ServiceMonitor points at anything real.
+
+On a real cluster with the NVIDIA GPU Operator, three more. All measured on a T4, 2026-08-26, and all silent:
+
+6. **The operator's own ServiceMonitor has no release label.** It ships `additionalLabels: {}`, so kube-prometheus-stack ignores it. Cause 2 again, from the other direction: this time the object is not yours to edit. `--set dcgmExporter.serviceMonitor.additionalLabels.release=kps`.
+7. **The metric is not in the exporter's field list.** Some series exist and the one you want does not. A stock install returned 4 of the 8 metrics this repo's rules and dashboard use. Double-bit ECC and both throttle counters are commented out of the default list. `lab/eks/dcgm-metrics.yaml` plus `--set dcgmExporter.config.name=dcgm-metrics`.
+8. **The metric has nothing to report yet.** `DCGM_FI_DEV_XID_ERRORS` is in the default list and still returns zero series on a healthy card, because the exporter drops blank values. No configuration changes that. See [xid-triage.md](xid-triage.md).
+
+And one waiting upstream: **the exporter renamed its metrics.** dcgm-exporter 4.9.0 (2026-11-06) renames seven of those eight and changes their units. After a GPU Operator upgrade that picks it up, every query here returns nothing and every rule stays green. Check the exporter's version before anything else if metrics vanish after an upgrade.
 
 ## Diagnostics
 
@@ -52,6 +60,22 @@ series: 4 | model: Tesla-T4
 ```
 
 If step 4 returns metrics and step 5 has no dcgm job, the exporter is fine and the wiring is wrong. That splits the problem in half in one command.
+
+When the target is up and only *some* metrics are missing, stop looking at the wiring. Ask the exporter what it emits and compare with what you reference:
+
+```bash
+# 6. which metrics does the exporter actually emit? (causes 7 and 8)
+kubectl run dcgm-probe -n gpu-operator --rm -i --restart=Never --image=busybox:1.37 \
+  --command -- wget -qO- http://nvidia-dcgm-exporter:9400/metrics \
+  | grep -oE '^DCGM_[A-Z0-9_]+' | sort -u
+
+# 7. and which of the ones the rules and dashboard reference have data?
+make dashboard-check          # PROM_URL=... to point it at another Prometheus
+
+# 8. which exporter version is this? the metric names depend on it
+kubectl get ds -n gpu-operator nvidia-dcgm-exporter \
+  -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+```
 
 ## Fix
 
@@ -118,4 +142,6 @@ curl -s localhost:9090/api/v1/rules | jq -r '.data.groups[]|select(.name=="gpu.m
 - Assert the series count, don't eyeball a dashboard. Four is the number. An empty panel and a broken panel look identical.
 - Keep the chart pinned. `KPS_VERSION` and `FGO_VERSION` are in the Makefile precisely because this wiring depends on names the charts choose.
 - When you add another exporter, copy `release: kps` along with it. It is the single most common reason a ServiceMonitor does nothing.
-- Remember what the lab cannot show you. The fake exporter emits three metrics: `DCGM_FI_DEV_FB_FREE`, `DCGM_FI_DEV_FB_USED`, `DCGM_FI_DEV_GPU_UTIL`. There is no `DCGM_FI_DEV_XID_ERRORS`, no temperature, no power. An Xid alert rule cannot be exercised here; unit-test it with `promtool test rules`, which needs no exporter at all, and confirm against real DCGM on GPU Day #1.
+- Remember what the lab cannot show you. The fake exporter emits three metrics: `DCGM_FI_DEV_FB_FREE`, `DCGM_FI_DEV_FB_USED`, `DCGM_FI_DEV_GPU_UTIL`. There is no `DCGM_FI_DEV_XID_ERRORS`, no temperature, no power. An Xid alert rule cannot be exercised here; unit-test it with `promtool test rules`, which needs no exporter at all.
+- Do not assume real hardware fills the gaps. The expectation was 8 of 8 on a T4 and the measurement was 4 of 8. Run `make dashboard-check` on every new cluster and after every operator upgrade, and treat its number as the alert coverage, not the count of rules loaded.
+- Pin the GPU Operator chart. Its exporter decides the metric names, and the names changed in 4.9.0.

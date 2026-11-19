@@ -1,10 +1,18 @@
 # The four alert rules that measured INERT on a real T4, 2026-08-26, and why.
 #
-# `make dashboard-check` against a stock GPU Operator install returned 4 of 8
-# metrics with data. The other four are not missing from the hardware: Week 1
-# read all of them off a T4 with root and dcgmi. They are missing from the
-# EXPORTER, whose default field list leaves them out. Xid and the two violation
-# counters are commented out upstream; ECC is absent entirely.
+# `make dashboard-check` against a stock GPU Operator install (v26.7.0, which
+# ships dcgm-exporter 4.6.0-4.8.3) returned 4 of 8 metrics with data. None of the
+# missing four are missing from the hardware: Week 1 read all of them off a T4
+# with root and dcgmi. They split into two different causes with one symptom.
+#
+# Three are not in the exporter's default field list. ECC_DBE_VOL_TOTAL,
+# POWER_VIOLATION and THERMAL_VIOLATION all sit commented out in upstream's
+# default-counters.csv. This file turns them on.
+#
+# The fourth, XID_ERRORS, IS in the default list and still had no series. The
+# exporter drops fields DCGM returns blank, and a card that has never thrown an
+# Xid has nothing to report, so the series does not exist until the fault. No
+# ConfigMap fixes that. The fix was to the rule, in lab/monitoring/gpu-alerts.yaml.
 #
 # The consequence is the whole point of Week 3: GPUXidError, GPUUncorrectableECC,
 # GPUThermalThrottling and GPUPowerThrottling were deployed, valid, selected by
@@ -16,6 +24,9 @@
 # counters, never on sampled clocks" is correct about the hardware and useless as
 # written, because the counters it names are the ones a default install does not
 # export. SM_CLOCK ships by default; THERMAL_VIOLATION does not.
+#
+# These are the 4.8.x field names. dcgm-exporter 4.9.0 renames most of them and
+# changes units, so run `make dashboard-check` again after any GPU Operator bump.
 #
 # Wire it with:
 #   --set dcgmExporter.config.name=dcgm-metrics
@@ -40,11 +51,16 @@ data:
     DCGM_FI_DEV_POWER_USAGE,              gauge,   Power draw (in W).
     DCGM_FI_DEV_TOTAL_ENERGY_CONSUMPTION, counter, Total energy consumption since boot (in mJ).
 
-    # THE FOUR THAT WERE MISSING. Everything above this block ships by default.
+    # Xid ships by default. Listed because a custom file replaces the default
+    # list outright, so anything left out here stops being exported.
     DCGM_FI_DEV_XID_ERRORS,        gauge,   Value of the last XID error encountered.
+
+    # THE THREE THAT WERE MISSING. Commented out upstream. The unit is ns, as
+    # upstream's own help text and dcgm_fields.h both say: nvidia-smi prints the
+    # same counters in us, which is how a 10.7 s reading got written down as 3 hours.
     DCGM_FI_DEV_ECC_DBE_VOL_TOTAL, counter, Total number of double-bit volatile ECC errors.
-    DCGM_FI_DEV_POWER_VIOLATION,   counter, Throttling duration due to power constraints (in us).
-    DCGM_FI_DEV_THERMAL_VIOLATION, counter, Throttling duration due to thermal constraints (in us).
+    DCGM_FI_DEV_POWER_VIOLATION,   counter, Throttling duration due to power constraints (in ns).
+    DCGM_FI_DEV_THERMAL_VIOLATION, counter, Throttling duration due to thermal constraints (in ns).
 
     # Single-bit ECC is not alerted on, only trended: it is corrected by design and
     # pages nobody. It is here because a rising SBE rate precedes DBE.

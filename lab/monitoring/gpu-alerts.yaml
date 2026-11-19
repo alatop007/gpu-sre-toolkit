@@ -5,6 +5,15 @@
 # Every rule here is either a fault you cannot see any other way, or money leaking.
 # Nothing alerts on utilisation being low in itself, because that is a dashboard
 # question, not a page.
+#
+# The metric names are dcgm-exporter 4.8.x's, which is what GPU Operator v26.7.x
+# ships and what these rules were measured against. dcgm-exporter 4.9.0
+# (2026-11-06) renames seven of the eight in its default list and changes units
+# with them: GPU_TEMP to GPU_TEMP_CELSIUS, XID_ERRORS to XID_ERROR, GPU_UTIL to a
+# 0 to 1 GPU_UTIL_RATIO, the violation counters to *_THROTTLE_SECONDS_TOTAL. An
+# operator bump that picks 4.9 up leaves these loaded, healthy and matching
+# nothing, so run `make dashboard-check` after any upgrade before believing a
+# quiet pager.
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -76,7 +85,13 @@ spec:
         # throttling for 0us, and a P100 sat at a perfectly flat 1328 MHz while
         # spending 548,337us power capped. A clock trace gives a false positive on
         # one and a false negative on the other. These counters are cumulative
-        # microseconds and cannot be misread.
+        # time and only ever go up.
+        #
+        # Mind the unit when reading one by eye. nvidia-smi prints microseconds;
+        # DCGM exports the same counters in NANOSECONDS. The T4 on 2026-08-26 read
+        # 10,686,883,296, which is 10.7 seconds, not the three hours it would be in
+        # us on a node that had been up for 45 minutes. The rules below only ask
+        # whether the counter moved, so the unit cannot change whether they fire.
         - alert: GPUThermalThrottling
           expr: increase(DCGM_FI_DEV_THERMAL_VIOLATION[10m]) > 0
           for: 5m

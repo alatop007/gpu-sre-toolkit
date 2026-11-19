@@ -191,8 +191,8 @@
     },
     {
       "type": "timeseries",
-      "title": "Throttling, microseconds accumulated",
-      "description": "DCGM_FI_DEV_THERMAL_VIOLATION and POWER_VIOLATION. THE panel to trust over any clock graph: measured across three cards a clock trace gave a false positive on one and a false negative on another, while these counters were right every time.",
+      "title": "Throttled time per 5m",
+      "description": "DCGM_FI_DEV_THERMAL_VIOLATION and POWER_VIOLATION. THE panel to trust over any clock graph: measured across three cards a clock trace gave a false positive on one and a false negative on another, while these counters were right every time. DCGM reports them in nanoseconds (nvidia-smi prints the same counters in us), and neither is in the exporter's default field list: see lab/eks/dcgm-metrics.yaml.",
       "gridPos": {
         "h": 8,
         "w": 8,
@@ -202,6 +202,11 @@
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ns"
+        }
       },
       "targets": [
         {
@@ -216,8 +221,8 @@
     },
     {
       "type": "timeseries",
-      "title": "Xid errors",
-      "description": "DCGM_FI_DEV_XID_ERRORS. Absent here, which is why the GPUXidError rule is proved with promtool instead. See make alert-test.",
+      "title": "Last Xid code (empty is healthy)",
+      "description": "DCGM_FI_DEV_XID_ERRORS is the CODE of the last Xid, not a count, so it is plotted raw: 79 is not worse than 13 by 66. A healthy card exports no series at all, so an empty panel here is the good state and a line appearing at any height is the page. Absent on kind, which is why the GPUXidError rule is proved with promtool instead. See make alert-test.",
       "gridPos": {
         "h": 8,
         "w": 8,
@@ -230,7 +235,8 @@
       },
       "targets": [
         {
-          "expr": "increase(DCGM_FI_DEV_XID_ERRORS{gpu=~\"$gpu\"}[5m])"
+          "expr": "DCGM_FI_DEV_XID_ERRORS{gpu=~\"$gpu\"}",
+          "legendFormat": "gpu {{gpu}}"
         }
       ]
     }
