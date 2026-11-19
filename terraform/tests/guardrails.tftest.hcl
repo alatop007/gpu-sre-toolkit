@@ -46,10 +46,14 @@ mock_provider "aws" {
   }
 }
 
+# k8s_version and karpenter_version are deliberately NOT set here. A value set in
+# this block overrides the default in variables.tf, so the assertion below would
+# be checking this file against itself: until 2026-11 it did, and changing the
+# real default to 1.33 passed the whole suite. The guardrail has to read the
+# value that actually deploys.
 variables {
-  name        = "aiops-lab-test"
-  region      = "us-east-1"
-  k8s_version = "1.34"
+  name   = "aiops-lab-test"
+  region = "us-east-1"
 }
 
 run "control_plane_is_on_standard_support" {
@@ -84,8 +88,11 @@ run "karpenter_can_discover_the_network" {
 
   # Week 2 installs Karpenter without editing this config, which only works if
   # it can find the subnets by tag. Silent failure mode: pods stay Pending.
+  # lookup, not an index: with the tag deleted an index is an "Invalid index"
+  # error rather than a failed assertion, which hides the message below and makes
+  # terraform skip every run block after this one.
   assert {
-    condition     = module.vpc.private_subnet_objects[0].tags["karpenter.sh/discovery"] == var.name
+    condition     = lookup(module.vpc.private_subnet_objects[0].tags, "karpenter.sh/discovery", "") == var.name
     error_message = "private subnets are missing karpenter.sh/discovery=${var.name}; Week 2's NodePool will not find them"
   }
 }
