@@ -38,8 +38,6 @@ PY
 
 cp "$MON/gpu-alerts.test.yaml" "$WORK/test.yaml"
 
-# `check rules` is the syntax pass; `test rules` actually evaluates the series.
-# Both, because a rule can be valid PromQL and still never fire.
 # --user: mktemp -d is 0700 and the prometheus image runs as nobody, so without
 # this the container cannot read its own mounted rules and reports a bare
 # "permission denied" that looks like a promtool problem.

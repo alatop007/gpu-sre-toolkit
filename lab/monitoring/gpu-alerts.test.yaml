@@ -72,8 +72,7 @@ tests:
     input_series:
       - series: 'DCGM_FI_DEV_ECC_DBE_VOL_TOTAL{gpu="0",Hostname="node-a"}'
         values: '0 0 0 0 0 1 1 1 1 1 1 1'
-      # single-bit errors are normal and deliberately have no rule. present here
-      # to prove they cannot trigger anything.
+      # single-bit errors are normal and deliberately have no rule.
       - series: 'DCGM_FI_DEV_ECC_SBE_VOL_TOTAL{gpu="0",Hostname="node-a"}'
         values: '0 5 12 30 44 61 80 99 120 140 155 170'
     alert_rule_test:
@@ -85,6 +84,22 @@ tests:
               summary: "Uncorrectable ECC error on GPU 0"
               description: "Double-bit ECC. Results computed on this GPU are suspect. Drain the node."
 
+  # The case above cannot prove its own second half: both counters move in it, so
+  # a rule pointed at the single-bit metric fires too and the test still passes.
+  # Found by mutation 2026-11. Single-bit climbing with double-bit flat is the
+  # only input that tells the two rules apart.
+  - interval: 1m
+    name: correctable ECC alone never pages
+    input_series:
+      - series: 'DCGM_FI_DEV_ECC_DBE_VOL_TOTAL{gpu="0",Hostname="node-a"}'
+        values: '0+0x11'
+      - series: 'DCGM_FI_DEV_ECC_SBE_VOL_TOTAL{gpu="0",Hostname="node-a"}'
+        values: '0 5 12 30 44 61 80 99 120 140 155 170'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: GPUUncorrectableECC
+        exp_alerts: []
+
   # ---------------------------------------------------------------- temperature
   - interval: 1m
     name: a brief spike does not page, sustained heat does
@@ -93,6 +108,12 @@ tests:
       - series: 'DCGM_FI_DEV_GPU_TEMP{gpu="0",Hostname="node-a"}'
         values: '70 72 90 90 71 70 70 70'
     alert_rule_test:
+      # 3m is INSIDE the spike, and it is the assertion that pins `for:`. Checking
+      # only after the card has cooled passes with `for: 0m` too, which this case
+      # did until 2026-11.
+      - eval_time: 3m
+        alertname: GPUHot
+        exp_alerts: []
       - eval_time: 7m
         alertname: GPUHot
         exp_alerts: []
@@ -115,13 +136,20 @@ tests:
   - interval: 1m
     name: the throttle counter fires where a clock trace would not
     input_series:
-      # this is the P100 case: the clock never moves, and the card is throttling.
-      # a clock-based rule sees a flat 1328 and reports everything fine.
+      # the P100's shape, on the thermal counter: the clock never moves, and the
+      # card is throttling. a clock-based rule sees a flat 1328 and reports
+      # everything fine. (on the P100 itself the counter that moved was power
+      # capping, which has its own cases further down.)
       - series: 'DCGM_FI_DEV_THERMAL_VIOLATION{gpu="0",Hostname="node-a"}'
         values: '0 0 100000 250000 400000 548337 700000 850000 1000000 1200000 1400000 1600000'
       - series: 'DCGM_FI_DEV_SM_CLOCK{gpu="0",Hostname="node-a"}'
         values: '1328 1328 1328 1328 1328 1328 1328 1328 1328 1328 1328 1328'
     alert_rule_test:
+      # the counter starts moving at 2m. At 4m the rule is pending, not firing:
+      # this is what pins `for: 5m`, which survived as `0m` until it was added.
+      - eval_time: 4m
+        alertname: GPUThermalThrottling
+        exp_alerts: []
       - eval_time: 10m
         alertname: GPUThermalThrottling
         exp_alerts:
@@ -161,6 +189,55 @@ tests:
     alert_rule_test:
       - eval_time: 15m
         alertname: GPUThermalThrottling
+        exp_alerts: []
+
+  # GPUPowerThrottling had no case at all until 2026-11, and it was the one rule
+  # that went pending the moment a real T4 exported its metric. Deleting the rule
+  # outright passed the whole suite. These two close that.
+  - interval: 1m
+    name: power capping pages on its own counter, and only on its own counter
+    input_series:
+      # the P100 as measured: 548,337 us power capped inside a 60s burn behind a
+      # clock that never left 1328 MHz. DCGM exports ns, so 548,337,000 here.
+      - series: 'DCGM_FI_DEV_POWER_VIOLATION{gpu="0",Hostname="node-a"}'
+        values: '0 0 100000000 250000000 400000000 548337000 700000000 850000000 1000000000 1200000000 1400000000 1600000000'
+      # thermal stayed flat, so the thermal rule must stay quiet. Without this a
+      # copy-paste that points both rules at one metric goes unnoticed.
+      - series: 'DCGM_FI_DEV_THERMAL_VIOLATION{gpu="0",Hostname="node-a"}'
+        values: '0+0x11'
+      - series: 'DCGM_FI_DEV_SM_CLOCK{gpu="0",Hostname="node-a"}'
+        values: '1328+0x11'
+    alert_rule_test:
+      - eval_time: 4m          # pending, not firing: pins `for: 5m`
+        alertname: GPUPowerThrottling
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: GPUPowerThrottling
+        exp_alerts:
+          - exp_labels: { severity: warning, gpu: "0", Hostname: node-a }
+            exp_annotations:
+              summary: "GPU 0 power capped"
+              description: "The card is hitting its power limit. Expected under sustained load on some SKUs; unexpected means the limit is set low."
+      - eval_time: 10m
+        alertname: GPUThermalThrottling
+        exp_alerts: []
+
+  - interval: 1m
+    name: a card that was capped earlier and has stopped does not page
+    input_series:
+      # the counter is cumulative, so its level is history, not state. The T4 on
+      # 2026-08-26 was already sitting at 10,686,883,296 ns when the metric first
+      # appeared. A rule written as `POWER_VIOLATION > 0` pages on that forever;
+      # only growth means the card is being capped now.
+      - series: 'DCGM_FI_DEV_POWER_VIOLATION{gpu="0",Hostname="node-a"}'
+        values: '10686883296+0x20'
+      # and it is idle, clocked down to 300 MHz. Same job as the idle case above:
+      # without it, swapping this rule for `SM_CLOCK < 1500` survives the suite.
+      - series: 'DCGM_FI_DEV_SM_CLOCK{gpu="0",Hostname="node-a"}'
+        values: '300+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: GPUPowerThrottling
         exp_alerts: []
 
   # ---------------------------------------------------------------- cost
@@ -242,6 +319,23 @@ tests:
             exp_annotations:
               summary: "No dcgm-exporter targets exist at all"
               description: "Prometheus has no GPU exporter to scrape, so every GPU alert is inert and the dashboards are empty. Check the DaemonSet, the ServiceMonitor and its label selector."
+
+  # absent() goes true the moment the last sample ages out of the 5m lookback, so
+  # a Prometheus restart or a slow rollout looks like a blind fleet for a few
+  # minutes. `for: 10m` is what stops that paging; as `0m` it survived the suite
+  # until this case. The gap here is 9 missed scrapes, absent from 7m to 12m.
+  - interval: 1m
+    name: a scrape gap shorter than the for window is not blindness
+    input_series:
+      - series: 'up{job="nvidia-dcgm-exporter",instance="10.0.0.1:9400"}'
+        values: '1 1 1 _ _ _ _ _ _ _ _ _ 1 1 1 1 1 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: GPUMonitoringBlind
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: GPUMonitoringBlind
+        exp_alerts: []
 
   # and it must go quiet the moment a single exporter comes back
   - interval: 1m

@@ -1,6 +1,8 @@
-.PHONY: dashboard-check alert-test gpu-mps gpu-kind gpu-kind-test gpu-kind-timeslice gpu-kind-down karpenter-kwok karpenter-kwok-test karpenter-kwok-down lab-up lab-test lab-down plan up down gpu-burn cuda-probe kaggle-probe gpu-box gpu-box-down destroy-check set-budget set-quota test lint tf-init tf-test tflint-init tf-upgrade
+.PHONY: dashboard-check alert-test alert-mutate docs-check gpu-mps gpu-kind gpu-kind-test gpu-kind-timeslice gpu-kind-down karpenter-kwok karpenter-kwok-test karpenter-kwok-down lab-up lab-test lab-down plan up down gpu-burn cuda-probe kaggle-probe gpu-box gpu-box-down destroy-check set-budget set-quota test lint tf-init tf-test tflint-init tf-upgrade
 
-# GPU Day #2 needs A10G/bf16: consumed by the Karpenter NodePool in Week 2, not by the node group here
+# read by `make gpu-box` and nothing else. The EKS path does not see it: the
+# Karpenter NodePool picks by instance family in lab/eks/nodepool-gpu-spot.yaml,
+# so GPU Day #2's A10G is an edit to that list, not `make up GPU_INSTANCE_TYPE=`.
 GPU_INSTANCE_TYPE ?= g4dn.xlarge
 KIND_CLUSTER      ?= aiops-lab
 BURN_SECONDS      ?= 60
@@ -135,6 +137,12 @@ set-quota:
 alert-test:
 	@bash scripts/alert-test.sh
 
+# $0, offline, ~15s. Breaks each rule on purpose and confirms the suite above
+# goes red. A green alert-test says the rules agree with the tests; this says the
+# tests would notice if the rules were wrong.
+alert-mutate:
+	@bash scripts/alert-mutate.sh
+
 # $0, needs `make lab-up`. Cross-checks every DCGM metric the dashboard and the
 # alert rules reference against what Prometheus is actually scraping. A panel on a
 # missing metric draws empty axes; an ALERT on one never fires and looks healthy.
@@ -142,8 +150,14 @@ alert-test:
 dashboard-check:
 	@bash scripts/dashboard-check.sh
 
+# $0, offline, stdlib python. Two things nothing else here would catch: a code
+# fence left open, which reads fine in an editor and swallows the rest of the page
+# on GitHub, and a relative link to a file that moved.
+docs-check:
+	@python3 scripts/docs-check.py
+
 # everything below is free and offline: no AWS credentials, no cluster, nothing created
-test: lint tf-test alert-test
+test: lint docs-check tf-test alert-test alert-mutate
 
 # validate and test both need the modules on disk, and .terraform/ is gitignored,
 # so a fresh clone (CI, every time) has nothing until this runs
