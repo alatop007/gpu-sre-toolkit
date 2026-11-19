@@ -17,6 +17,8 @@ if [[ -z "${AWS_PROFILE:-}" ]]; then unset AWS_PROFILE; fi
 REGION="${LAB_REGION:-${AWS_REGION:-us-east-1}}"
 export AWS_PAGER=""
 fail=0
+unknown=0
+checks=0
 
 # Deliberately account-wide, not filtered to Project=gpu-sre-toolkit. Karpenter
 # nodes, orphaned ELBs and PVC-created EBS volumes are born without this repo's
@@ -32,10 +34,12 @@ q() {
 
 check() {
   local label="$1" ids="$2"
+  checks=$((checks+1))
 
   if [[ "$ids" == __ERR__ ]]; then
     printf '? %-16s lookup failed\n' "$label"
     fail=1
+    unknown=$((unknown+1))
     return
   fi
 
@@ -72,11 +76,21 @@ check "EBS volumes" "$(q aws ec2 describe-volumes --region "$REGION" \
 check "Elastic IPs" "$(q aws ec2 describe-addresses --region "$REGION" \
   --query 'Addresses[].AllocationId' --output text)"
 
-if [ "$fail" -ne 0 ]; then
+# two different instructions. a failed lookup says nothing about what is running,
+# and telling someone to terraform destroy on an expired session sends them the
+# wrong way. still a failure either way: unknown is not clean.
+if [ "$unknown" -eq "$checks" ]; then
+  echo
+  echo "every lookup failed, so this run knows nothing. that is credentials or"
+  echo "network, not a clean account. aws login, then re-run."
+elif [ "$fail" -ne 0 ]; then
   echo
   echo "something is still billable. terraform destroy, then re-run."
   echo "not from this repo? confirm before deleting:"
   echo "  aws ec2 describe-tags --region $REGION --filters Name=resource-id,Values=<id>"
+  if [ "$unknown" -gt 0 ]; then
+    echo "$unknown lookup(s) also failed. those are unknown, not clean."
+  fi
 fi
 
 exit $fail
