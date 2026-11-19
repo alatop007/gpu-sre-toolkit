@@ -19,7 +19,10 @@ In the order worth checking, most common first:
 4. **Capacity exists but is fully allocated.** Two GPUs per worker, four total. A previous test pod that never terminated is still holding one.
 5. **The request is in the wrong place.** Extended resources like `nvidia.com/gpu` must appear under `limits`. A `requests`-only spec is silently not a GPU request.
 
-On real hardware add a sixth: a `nvidia.com/gpu` taint with no matching toleration. The lab's nodes are untainted, which is why `gpu-smoke.yaml` carries no toleration. Worth remembering before you copy that manifest to EKS.
+On real hardware add two more.
+
+6. **A `nvidia.com/gpu` taint with no matching toleration.** The lab's nodes are untainted, which is why `lab/manifests/gpu-smoke.yaml` carries no toleration. Worth remembering before you copy that manifest to EKS; `lab/eks/gpu-smoke.yaml` has it.
+7. **A `nodeSelector` on the product label, with time-slicing on.** The GPU Operator renames `nvidia.com/gpu.product` to `Tesla-T4-SHARED` when sharing is enabled (measured 2026-08-26). A selector on `Tesla-T4` stops matching and the event says only that no node matched. The kind lab cannot show this: its hand-patched plugin leaves the label alone.
 
 ## Diagnostics
 
@@ -110,10 +113,12 @@ Measured 2026-08-21 on the kwok rung. Four different causes, and `default-schedu
 ```bash
 kubectl describe pod <pod> | sed -n '/Events:/,$p'    # read every event, not the first
 kubectl get nodepool <np> -o jsonpath='{.spec.limits} {.status.resources}{"\n"}'
-kubectl logs -n karpenter deploy/karpenter --tail=50   # or -n kube-system on the kwok rung
+kubectl logs -n kube-system deploy/karpenter --tail=50   # kube-system on both EKS and kwok here
 ```
 
 **Zero NodeClaims is not necessarily a stuck Karpenter.** If the pod could not use the node, Karpenter correctly declines to create one. Check whether a node would actually have helped before assuming the controller is broken.
+
+**And one NodeClaim is not necessarily progress.** That decline is what kwok does. On real EKS the missing-toleration drill produced `Nominated: Pod should schedule on nodeclaim/...` and launched a **real `g4dn.xlarge`** the pod could never use (2026-08-22, [karpenter-kwok.md](../karpenter-kwok.md)). A Pending GPU pod next to a freshly launched, empty GPU node is this bug, and the node is on the bill while you read events.
 
 ## Prevention
 
@@ -121,3 +126,4 @@ kubectl logs -n karpenter deploy/karpenter --tail=50   # or -n kube-system on th
 - Keep the node label in `lab/kind.yaml`, never applied by hand. A hand-labeled cluster works until the next rebuild and then fails in a way that looks unrelated.
 - Change the pool name in one place and you have to change it in the other. Grep for it: `grep -r simulated-gpu-node-pool .`
 - On EKS, add the toleration check to this list. The lab cannot teach you that one because its nodes are untainted.
+- Select GPU nodes on something sharing does not rewrite. `nvidia.com/gpu.present=true` or your own NodePool label survives time-slicing; `nvidia.com/gpu.product` does not.

@@ -149,7 +149,9 @@ Both are in `lab/monitoring/gpu-alerts.yaml` under `gpu.meta`, with promtool cas
 
 The last row is honest rather than fixed. The suite pins "must outlast a 3 minute
 rollout". The distance from 5m to 15m is margin, which is a judgement call, and
-encoding a judgement call as a test only makes the test brittle.
+encoding a judgement call as a test only makes the test brittle. `make alert-mutate`
+now runs all of these on every `make test` and lists that row as accepted, so it
+stays a decision rather than becoming a gap.
 
 One promtool detail worth keeping: `absent()` propagates the labels from the equality
 matchers in its selector, so the alert carries `job="nvidia-dcgm-exporter"` even
@@ -232,12 +234,25 @@ where Karpenter has to launch a node, which measured 91s in Week 2.
   `GPUMonitoringBlind`. 6 rules to 8.
 - `lab/monitoring/gpu-alerts.test.yaml`: 4 new cases, including an empty
   `input_series` case that pins the `absent()` behaviour so nobody simplifies it back.
+  A fifth came later from `make alert-mutate`: `GPUMonitoringBlind` at `for: 0m`
+  survived the suite until a case with a scrape gap shorter than the window existed.
 - `docs/runbooks/gpu-node-notready.md` and `docs/runbooks/no-gpu-metrics.md` updated
   with the capacity/allocatable split and the two scheduler messages.
 
 ## What these drills cannot reach
 
 Spot interruption, a real node going `NotReady` from a driver crash rather than a
-cordon, and multi-node scheduling pressure. All three need AWS. The device plugin
-and dcgm behaviours above should be re-run once during GPU Day #1 to confirm they
-hold on a real T4 with a real driver underneath.
+cordon, and multi-node scheduling pressure. All three need AWS.
+
+**None of these drills has been re-run on a T4 yet.** The two paid sessions since
+(2026-08-22 and 2026-08-26) went to scale-from-zero and alert coverage. So the device
+plugin and dcgm behaviours above are measured on kind, against a real MX450 for the
+plugin and a fake exporter for the metrics, and should be read that way until they
+are repeated with the GPU Operator's own DaemonSets on real hardware. The operator
+reconciles what it owns, so "delete the DaemonSet and hold it down" may not even be
+possible there in the same form, which is itself worth finding out.
+
+What the T4 session did confirm is the conclusion rather than the drill: on real
+hardware, with a healthy exporter, 4 of 6 rules still had no data
+([cloud.md](cloud.md)). The exporter does not have to be down for the alerts to be
+blind.

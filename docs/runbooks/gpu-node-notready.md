@@ -7,8 +7,8 @@ the driver can no longer talk to. This runbook covers `NotReady` and the more co
 case of a node that looks fine and schedules nothing.
 
 The device plugin and cordon behaviours below were measured on this laptop in Week 4
-(`docs/chaos-findings.md`). The driver-crash and cloud cases are documented, not
-reproduced locally.
+(`docs/chaos-findings.md`), on kind with a real MX450. They have not been re-run on a
+T4 yet. The driver-crash and cloud cases are documented, not reproduced.
 
 ## Symptoms
 
@@ -25,7 +25,7 @@ reproduced locally.
 |---|---|---|
 | `Ready` | kubelet is reporting | may still be unschedulable, see below |
 | `Ready,SchedulingDisabled` | cordoned. Running pods untouched | new ones blocked |
-| `NotReady` | kubelet stopped reporting for 40s | evicted after `pod-eviction-timeout` |
+| `NotReady` | kubelet stopped reporting past `node-monitor-grace-period` | evicted ~5 minutes later, when the default 300s `not-ready` / `unreachable` toleration runs out |
 
 And the two scheduler messages that separate the causes. **Read the message, it names
 the cause:**
@@ -147,7 +147,7 @@ again, and the cost of nursing is paid in confusing failures on the workloads th
   absorbed both pods and ended exactly full (`capacity=2, requested=2`). GPUs are not
   compressible: a pod gets a whole one or stays `Pending`. On a real cluster this is
   where Karpenter has to launch a node, measured at **91s** in Week 2.
-- **Taint GPU nodes** (`nvidia.com/gpu=present:NoSchedule`) so CPU workloads cannot
-  occupy them. A GPU node full of CPU pods is unschedulable for the only reason it exists.
+- **Taint GPU nodes** (`nvidia.com/gpu:NoSchedule`, as `lab/eks/nodepool-gpu-spot.yaml`
+  does) so CPU workloads cannot occupy them. A GPU node full of CPU pods is unschedulable for the only reason it exists.
 - **Ship kernel logs off the node.** When a GPU node dies for real, `dmesg` dies with
   it, and `dmesg` is where the Xid was.

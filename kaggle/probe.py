@@ -1,6 +1,7 @@
-"""Week 1 T4 probe. Mirrors the local MX450 run so every number has a counterpart.
+"""Week 1 datacenter-card probe. Mirrors the local MX450 run so every number has a counterpart.
 
-Runs on Kaggle with the T4 x2 accelerator and internet enabled. Prints a single
+Runs on whatever GPU Kaggle assigns, with internet enabled. Through the API that
+has been a P100 both times, not the T4 x2 the notebook UI offers. Prints a single
 DIFF block at the end, ready to paste into week1-t4-session.md.
 
 Local baseline, GeForce MX450, driver 580.173.02, 2026-08-17:

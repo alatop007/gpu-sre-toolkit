@@ -177,15 +177,20 @@ Driver 580.173.02 reports a ceiling of **CUDA 13.0** in the `nvidia-smi` header.
 No `nvcc`, and a CUDA devel image is several GB. Not needed: the driver API JITs PTX, so
 `ctypes` plus `libcuda.so.1` is enough. Hand-write PTX for `sm_75`, `cuModuleLoadData` to
 JIT, `cuLaunchKernel` on repeat. 256x256 threads of unrolled FMA gave 99% SM util and 122
-launches in 60s. Script: `burn.py`.
+launches in 60s. Script: `scripts/gpu-burn.py`, run with `make gpu-burn`.
 
 ## What this card cannot tell you
 
 `power.draw`, `power.limit` and `temperature.memory` all return **N/A** on the MX450, and
 `nvidia-smi dmon` shows `-` for `pwr` and `mtemp`. ECC and MIG are `N/A`. The power cap
 renders as a nonsense `5001W`. So any power or memory-thermal panel is unbuildable on
-consumer kit, and anything alerting on power here alerts on noise. DCGM targets datacenter
-cards and will be similarly patchy; use Kaggle's free T4 for a full field set.
+consumer kit, and anything alerting on power here alerts on noise.
+
+DCGM is a datacenter tool and needs both a datacenter card and privileges. Kaggle looked
+like the free answer and was not: its API assigns a **P100**, not the T4 the notebook UI
+offers, and `nv-hostengine` starts and then cannot serve inside an unprivileged container,
+so all nine fields read `NOT SUPPORTED` for permission reasons. With root on a real T4
+(`make gpu-box`) the same sweep returned **9 of 9**, including tensor-core activity.
 
 
 ## Prove it: break each layer on purpose

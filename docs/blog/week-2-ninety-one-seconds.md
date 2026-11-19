@@ -96,7 +96,7 @@ pod ready    2026-08-22T02:28:06Z
 
 `g4dn.xlarge`, **spot**, us-east-1b. Tesla T4, compute capability 7.5, **15360 MiB**, driver 580.178.04.
 
-Two things worth pulling out. That VRAM figure matches `lab/fgo-values.yaml` exactly, so the kind lab has been simulating the correct card since Week 0, which had been an assumption until now. And spot had capacity, five days after every availability zone in the region refused g4dn at any price.
+Two things worth pulling out. That VRAM figure matches `lab/fgo-values.yaml` exactly, so the kind lab has been simulating the correct card since Week 0, which had been an assumption until now. And spot had capacity, two days after every availability zone in the region refused g4dn at any price.
 
 The first number I got was **1054 seconds**, because `t0` had been set in the shell before the GPU Operator install. Measure from the API, not from a shell variable you set seventeen minutes ago:
 
@@ -144,5 +144,7 @@ Order matters too. While the NodePool exists, Karpenter replaces nodes it disrup
 ## What it cost
 
 **About $0.37** for the session, roughly $1.14 across two GPU Days.
+
+> **Update, 2026-11-19.** Cost Explorer billed this session at **$0.52** before tax, 40% over the estimate. The estimate priced hours. $0.16 of the session was bytes: 3.0 GB of image pulls through the NAT gateway at $0.045/GB, and 3.1 GB across availability zones, because the GPU node landed in us-east-1b and the only NAT gateway is in us-east-1a. Running total through this week, billed, before tax: $1.28. Full reconciliation in [docs/cloud.md](../cloud.md#measured-not-projected).
 
 Almost all of the learning was free. The paid hour bought exactly two things: the 91 seconds, and the knowledge that one of my four rehearsal drills lies about what a mistake costs.

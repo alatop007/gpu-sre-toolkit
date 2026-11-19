@@ -1,7 +1,8 @@
 # Spot interruption on a GPU workload
 
-Spot is how a $30 budget buys a T4 at all: measured $0.31 to $0.33/hr against
-$0.526/hr on demand, roughly 40% off. The price is that AWS can take the instance
+Spot is how a $20 budget buys a T4 comfortably: measured $0.31 to $0.33/hr against
+$0.526/hr on demand, roughly 40% off, when there is any. Of three paid GPU sessions
+here, spot had capacity for one. The price is that AWS can take the instance
 back with **two minutes of warning**, and a GPU workload is unusually bad at
 surviving that. A web pod restarts in seconds somewhere else. A training job loses
 everything since the last checkpoint, and the replacement node measured **91s** to
@@ -10,8 +11,9 @@ arrive before it even starts pulling the image.
 This runbook covers both halves: the interruption itself, and the more common Week 1
 failure of spot capacity simply not existing.
 
-Capacity behaviour and Karpenter timings here are measured (Weeks 1 and 2). The
-two-minute rebalance flow is documented and worth re-verifying during a GPU Day.
+Capacity behaviour and Karpenter timings here are measured (Weeks 1 to 3). The
+two-minute interruption flow is documented, not measured: no node has been
+reclaimed mid-session yet, and it is worth forcing one with FIS during a GPU Day.
 
 ## Symptoms
 
@@ -141,9 +143,10 @@ The point is not to avoid interruptions. It is to make one boring.
 - **Keep `expireAfter` short.** This repo uses `4h`, so nothing outlives a session. It
   also means nodes recycle regularly, which surfaces restart bugs while you are watching
   rather than during an interruption at 3am.
-- **Budget the replacement time.** Measured scale-from-zero on EKS was **91s**, of
-  which ~85s is EC2 launch, AMI boot, kubelet and device plugin, against 2 to 7s on
-  simulated nodes. Any recovery estimate built from a kwok rehearsal is off by 30x.
+- **Budget the replacement time.** Measured scale-from-zero on EKS was **91s** on
+  spot and **125s** on the on-demand fallback, of which ~85s is EC2 launch, AMI boot,
+  kubelet and device plugin, against 2 to 7s on simulated nodes. Any recovery
+  estimate built from a kwok rehearsal is off by more than 10x.
 - **Never run a single-replica inference service on spot** without on-demand
   fallback. For training, spot plus checkpointing is the right trade. For serving,
   a two-minute gap is an outage.

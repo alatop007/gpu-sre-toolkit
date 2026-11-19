@@ -20,15 +20,23 @@ Symptom first. Find the row that matches what you're seeing, not the component y
 
 Each follows the same five beats: symptoms → probable causes → diagnostics → fix → prevention.
 
-Two conventions worth knowing before you use any of them.
+Four things worth knowing before you use any of them.
 
 **One runbook is not proven on hardware.** [xid-triage.md](xid-triage.md) is written
 from the NVIDIA Xid reference and the Week 3 alert rules. No free environment emits a
-real Xid, so the numbers table is documentation rather than measurement, and it says so
-at the top. Everything else here was reproduced, most of it at $0.
+real Xid and a healthy T4 did not either, so its numbers table is documentation rather
+than measurement, and it says so at the top. Its section on how the metric behaves *is*
+measured. Everything else here was reproduced, most of it at $0, and each runbook says
+which parts were not.
 
-**Two runbooks are host-level, not kind.** They cover the driver stack on a machine with a real NVIDIA GPU, which is where layers 1 to 3 live. The kind lab fakes layer 4 and cannot produce either symptom.
+**Three runbooks need a real GPU on the host, not the fake one.**
+`driver-library-mismatch`, `cdi-spec-stale` and `gpu-allocatable-but-unusable` live in
+layers 1 to 3, which `make lab-up` does not have. Use the laptop's own card or
+`make gpu-kind`.
 
-**Everything else here is the $0 kind lab unless a step is marked 💰.** You can run the diagnostics as often as you like. The only runbook that touches billable resources is `destroy-check-fails.md`, and its whole job is to make things stop billing.
+**Most diagnostics are free.** Anything against kind costs nothing and can be run as
+often as you like. Four runbooks deal with AWS: `aws-preflight`, `gpu-box-wont-launch`,
+`spot-interruption-gpu-workload` and `destroy-check-fails`. Their diagnostics are
+read-only API calls, and the last one exists to make things stop billing.
 
 **Versions matter.** These were written against kind v0.32.0 (Kubernetes v1.36.1), fake-gpu-operator `0.0.59`, and kube-prometheus-stack `88.2.0`, the versions pinned in the Makefile. Chart resource names and label keys move between releases. If a selector below matches nothing, check the pin before assuming the runbook is wrong.

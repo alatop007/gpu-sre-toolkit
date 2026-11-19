@@ -10,7 +10,7 @@ It exists for what only a T4 shows: 16 GB of VRAM, a DCGM that reports its full 
 
 **Amended.** This ADR first justified the box as the only place to learn the driver stack, reasoning that kind fakes the device plugin and Kaggle pre-installs everything inside a container where you cannot load a kernel module. Both of those are true, and the conclusion was still wrong: nobody checked the development laptop, which has a GeForce MX450. Turing, compute capability 7.5, the same as the T4. The kernel driver, the CUDA libraries and the container toolkit behave the same way there.
 
-That does not remove this box, it reorders it. **The stack gets rehearsed on the laptop for free, then installed again here.** The rehearsal is what makes the paid hours worth their rate: you arrive knowing the commands and having already met the errors, so the meter runs while you measure the things only a datacenter card has (16 GB of VRAM, tensor cores, DCGM's full field set, working `cuda-compat`) rather than while you read documentation. The diff between the two runs is the artifact.
+That does not remove this box, it reorders it. **The stack gets rehearsed on the laptop for free, then installed again here.** The rehearsal is what makes the paid hours worth their rate: you arrive knowing the commands and having already met the errors, so the meter runs while you measure the things only a datacenter card has (16 GB of VRAM, tensor cores, DCGM's full field set) rather than while you read documentation. The diff between the two runs is the artifact.
 
 The decision below is unaffected either way. It was never about which GPU.
 

@@ -1,16 +1,20 @@
 # The EKS half of Karpenter. lab/karpenter/nodepool.yaml is the kwok rehearsal and
 # references KWOKNodeClass; this is the real one and they are not interchangeable.
 #
-# ROLE must match `terraform output karpenter_node_iam_role_name`. Left as a
-# placeholder on purpose: hardcoding it makes the file wrong on a rebuild, and a
-# wrong role fails at node launch with an opaque permissions error.
-#   sed -i "s/Karpenter-aiops-lab-9037e4ee25cdd114198c8a2704/$(terraform -chdir=terraform output -raw karpenter_node_iam_role_name)/" lab/eks/ec2nodeclass.yaml
+# ROLE must match `terraform output karpenter_node_iam_role_name`, and that name
+# carries a generated suffix that changes on every rebuild. So this file is a
+# template and is never applied as it stands. Render it into the pipe and leave
+# the tracked copy alone:
+#   sed "s/__NODE_ROLE__/$(terraform -chdir=terraform output -raw karpenter_node_iam_role_name)/" \
+#     lab/eks/ec2nodeclass.yaml | kubectl apply -f -
+# `sed -i` is how a dead role from the previous session got committed here once.
+# A stale role fails at node launch with an opaque permissions error, on the meter.
 apiVersion: karpenter.k8s.aws/v1
 kind: EC2NodeClass
 metadata:
   name: gpu
 spec:
-  role: Karpenter-aiops-lab-9037e4ee25cdd114198c8a2704
+  role: __NODE_ROLE__
 
   # discovery by tag, which is why terraform tags both the private subnets and the
   # node security group with karpenter.sh/discovery. `terraform test` asserts the

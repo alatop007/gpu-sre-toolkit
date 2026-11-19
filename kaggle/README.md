@@ -1,7 +1,14 @@
 # Free datacenter GPU probe, via Kaggle
 
-The free half of the Week 1 T4 comparison. Kaggle gives 30 GPU-hrs/week on 2x T4 16 GB, so
+The free half of the Week 1 datacenter-card comparison. Kaggle gives 30 GPU-hrs/week, so
 everything here costs nothing and runs before the paid EC2 box.
+
+**It will probably not be a T4.** The 2x T4 is a notebook UI option. A kernel pushed
+through the API with `enable_gpu: true` was assigned a **Tesla P100** on both runs
+(2026-08-18), and the CLI's `--accelerator` flag has no client-side validation, so a
+value it does not recognise is accepted and ignored. Treat the card as whatever arrives
+and read it from the output. See "What actually happened" below before trusting the
+rest of this page's expectations.
 
 ## What this covers, and what it cannot
 
@@ -54,7 +61,7 @@ Two details that cost me time and are now handled in the script:
 
 ## What to do with the output
 
-The script ends with a **DIFF BLOCK** that pairs every T4 number against the measured MX450
+The script ends with a **DIFF BLOCK** that pairs every number from the card it got against the measured MX450
 value. Paste it into `week1-t4-session.md`.
 
 Local baseline it is being compared against, measured 2026-08-17:
@@ -70,7 +77,33 @@ Local baseline it is being compared against, measured 2026-08-17:
 | throttling | **none**, counters 0 us, threshold 94C |
 | memory util under a register-resident kernel | **0%** |
 
+## What actually happened
+
+Two runs on 2026-08-18, hours apart, both on a P100 (sm_60, 16 GB):
+
+- **`nv-hostengine` starts and then cannot serve.** `Host engine connection
+  invalid/disconnected`, and all nine DCGM field IDs read `NOT SUPPORTED`. That is a
+  permission result, not a hardware one: the same sweep on a T4 with root returned 9 of
+  9. It is also the reason `dcgm-exporter` runs as a privileged DaemonSet on Kubernetes.
+  So this probe does **not** cover the DCGM field set, whatever the list above says it
+  was meant to.
+- **A hardcoded PTX `.target sm_75` fails to JIT on sm_60** with
+  `CUDA_ERROR_INVALID_PTX (218)`. `probe.py` now asks the device for its compute
+  capability and builds the target string at runtime.
+- **The P100 was power capped behind a perfectly flat clock.** 1328 MHz with zero
+  variation on both runs, and `SW Power Capping` at 468,799 us and 548,337 us. The
+  MX450 did the opposite: a clock swinging 1170 to 1515 MHz and 0 us of throttling.
+  That pair is where "alert on the counters, never on the clock" comes from.
+- **Field availability is not a consumer-versus-datacenter split.** `SW Thermal
+  Slowdown` is a real counter on the MX450 and N/A on the P100; power draw is the
+  reverse.
+
+Write-up with all three cards side by side: [docs/driver-stack.md](../docs/driver-stack.md).
+
 ## Things worth watching for
+
+These were the questions going in. They are kept because they are still the right
+questions on a new card, and the first one now has its answer above.
 
 - **Does `nv-hostengine` start in an unprivileged container?** DCGM normally wants a host
   engine, and Kaggle's notebook is a container without full privileges. If it refuses, that

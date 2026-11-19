@@ -7,7 +7,7 @@ They have different symptoms, different diagnostics and opposite fixes, and the 
 way to tell them apart is that **a CUDA OOM leaves the pod alive**.
 
 Everything below was reproduced at $0 on this laptop during Week 3, with
-`make gpu-kind-timeslice`.
+`make gpu-kind-timeslice`, then repeated on a real T4.
 
 ## Symptoms
 
@@ -93,6 +93,20 @@ Two operational details from that run:
 - A pod can OOM without having done anything wrong. The pod that loses this race is
   arbitrary, so the failure looks non-deterministic and gets blamed on the app.
 
+**The same test on a 15360 MiB T4** (2026-08-26), four pods at 5300 MiB each:
+
+```
+ALLOC 5300 MiB OK, card gave up 5300 MiB, free now 9690 MiB
+ALLOC 5300 MiB OK, card gave up 5300 MiB, free now 4288 MiB
+ALLOC 5300 MiB FAILED: rc=2 out of memory
+ALLOC 5300 MiB FAILED: rc=2 out of memory
+```
+
+**2 of 4**, where the laptop gave 4 of 4. Same lesson, cleaner arithmetic: 15095 MiB
+usable, two allocations fit, two do not. The laptop's 4 of 4 mixed two causes. A CUDA
+context costs about 102 MiB, under 1% of a T4 and a real fraction of a 2 GB card, so
+there the contexts alone ate much of the budget before anything allocated.
+
 If you need real memory isolation, time-slicing is the wrong tool. MIG partitions
 memory in hardware (A100/H100 only); MPS shares a context and still does not isolate
 memory but at least gives concurrent execution. Week 3's `docs/gpu-kind.md` has the
@@ -134,6 +148,29 @@ dmesg -T | grep -i 'out of memory'
 # 6. leaked context: memory used, no owning process
 nvidia-smi   # look for used memory with an empty process table
 ```
+
+### When an OOM test passes and should not have
+
+An allocation that returns success is not proof it was the size you asked for. The T4
+run above first reported all four pods **Succeeded** at 138% oversubscription. Each had
+asked for 5300 MiB and each one's free memory had dropped by 1204:
+
+```
+5300 MiB               = 5,557,452,800 bytes
+5,557,452,800 mod 2^32 = 1,262,485,504 bytes = 1204 MiB
+```
+
+`cuMemAlloc_v2` through Python `ctypes` with no `argtypes` passes the size as a 32-bit
+int. The call succeeds with the truncated size. Under 4 GiB nothing wraps, so it never
+showed on the 2 GB card and waited for a bigger one.
+
+```python
+cuda.cuMemAlloc_v2.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_size_t]
+```
+
+Two habits from it. Declare `argtypes` on any ctypes call that takes a size. And have a
+memory test report **what the card gave up** (`cuMemGetInfo` before and after), not what
+it requested: the jobs in `lab/eks/` and `lab/gpu-kind/` now print both and flag a gap.
 
 ## Fix
 

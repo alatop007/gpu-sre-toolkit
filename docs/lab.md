@@ -61,7 +61,7 @@ nvidia.com/mig.strategy=mixed   run.ai/fake.gpu=true
 
 Node selectors and dashboard queries keyed on `nvidia.com/gpu.product` therefore run unchanged against real hardware on GPU Day. That is the whole reason to prefer this over hand-faking a resource.
 
-The card is not the chart default. `lab/fgo-values.yaml` overrides the topology from the shipped Tesla-K80 / 11441 MiB to a T4 at 15360 MiB, which is the card Kaggle hands out free and the one a `g4dn.xlarge` carries on GPU Day #1. **Confirmed on real hardware 2026-08-20**: a `g4dn.xlarge` reported `Tesla T4, 7.5, 15360 MiB`, matching this file exactly, so selectors and VRAM sums rehearsed here transfer unchanged. Two per worker matches a Kaggle box exactly. Left at the default, every `gpu.product` selector and every VRAM sum rehearsed here would be tuned against a card the roadmap never touches, and the claim in the paragraph above would be false.
+The card is not the chart default. `lab/fgo-values.yaml` overrides the topology from the shipped Tesla-K80 / 11441 MiB to a T4 at 15360 MiB, which is the card Kaggle's notebooks offer free and the one a `g4dn.xlarge` carries on GPU Day #1. **Confirmed on real hardware 2026-08-20**: a `g4dn.xlarge` reported `Tesla T4, 7.5, 15360 MiB`, matching this file exactly, so selectors and VRAM sums rehearsed here transfer unchanged. Two per worker matches a Kaggle box exactly. Left at the default, every `gpu.product` selector and every VRAM sum rehearsed here would be tuned against a card the roadmap never touches, and the claim in the paragraph above would be false.
 
 ```bash
 kubectl get pods -n gpu-operator -o wide
@@ -96,7 +96,7 @@ The fake exporter emits exactly three DCGM metrics:
 DCGM_FI_DEV_FB_FREE   DCGM_FI_DEV_FB_USED   DCGM_FI_DEV_GPU_UTIL
 ```
 
-No `DCGM_FI_DEV_XID_ERRORS`, no temperature, power or SM clocks. Utilization and framebuffer dashboards can be built here in full; Xid alerting cannot be exercised against live data. Either unit-test that rule with `promtool test rules`, which needs no running exporter, or defer it to GPU Day #1 against real DCGM.
+No `DCGM_FI_DEV_XID_ERRORS`, no temperature, power or SM clocks. Utilization and framebuffer dashboards can be built here in full; Xid alerting cannot be exercised against live data. Unit-test that rule with `promtool test rules`, which needs no running exporter. Waiting for real hardware does not help: a healthy T4 exports no Xid series either.
 
 ## gpu-smoke.yaml, the acceptance test
 
@@ -176,6 +176,17 @@ would find out during the incident the rule was written for.
 both the dashboard and the rules, queries Prometheus for each, and prints which
 have data. **Run it against a real cluster too.** Anything still reading NO DATA
 there is a rule you believe you have and do not.
+
+That was done on 2026-08-26, and the answer was not the 8 of 8 this doc assumed:
+
+| Environment | Metrics with data | Rules able to fire, of the 6 that read DCGM |
+|---|---|---|
+| kind, fake exporter | 3 of 8 | 1 of 6 |
+| real T4, stock GPU Operator | 4 of 8 | 2 of 6 |
+| real T4, with `lab/eks/dcgm-metrics.yaml` | 7 of 8 | 6 of 6, Xid by construction only |
+
+Real hardware bought one metric. The rest took a ConfigMap, and the eighth, Xid,
+exports nothing until a fault happens. Details in [cloud.md](cloud.md).
 
 ### Proving the path actually works
 
